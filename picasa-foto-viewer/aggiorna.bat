@@ -24,6 +24,8 @@ echo.
 
 echo [1/6] Chiudo l'app se e' in esecuzione...
 taskkill /IM PicasaFotoViewer.exe /F >nul 2>&1
+REM Un momento perche' Windows rilasci il file del programma appena chiuso.
+ping -n 3 127.0.0.1 >nul
 
 mkdir "%TARGET_DIR%" 2>nul
 if not exist "%TARGET_DIR%" (
@@ -87,7 +89,6 @@ if exist "%OLD_DIST%\perf.log" if not exist "%NEW_DATA_DIR%\perf.log" (
 
 echo Sostituisco i file del programma con quelli nuovi...
 if exist "%TARGET_DIR%build" rmdir /s /q "%TARGET_DIR%build"
-if exist "%TARGET_DIR%dist" rmdir /s /q "%TARGET_DIR%dist"
 del /q "%TARGET_DIR%*.spec" >nul 2>&1
 
 REM robocopy invece di xcopy: xcopy continuava a rompersi con
@@ -119,24 +120,30 @@ if not exist "%TARGET_DIR%app.py" (
 
 echo [5/6] Ricompilo l'eseguibile (puo' richiedere qualche minuto)...
 echo.
-call "%TARGET_DIR%build_exe.bat"
+REM Il programma vecchio si mette da parte, non si cancella: se la
+REM compilazione fallisce torna al suo posto e si puo' continuare a usarlo.
+set "EXE=%TARGET_DIR%dist\PicasaFotoViewer.exe"
+set "EXE_OLD=%TARGET_DIR%dist\PicasaFotoViewer.vecchio.exe"
+if exist "%EXE%" move /y "%EXE%" "%EXE_OLD%" >nul
+if exist "%EXE%" (
+    echo.
+    echo ERRORE: il programma e' ancora aperto. Chiudilo con Esci e riprova.
+    pause
+    exit /b 1
+)
 
-if not exist "%TARGET_DIR%dist\PicasaFotoViewer.exe" (
+call "%TARGET_DIR%build_exe.bat" auto
+
+if not exist "%EXE%" (
+    if exist "%EXE_OLD%" move /y "%EXE_OLD%" "%EXE%" >nul
     echo.
     echo ============================================
     echo   ERRORE: la compilazione non e' riuscita
     echo ============================================
     echo Non trovo PicasaFotoViewer.exe dentro %TARGET_DIR%dist
     echo.
-    echo Motivo piu' probabile: Python non e' installato su questo PC
-    echo ^(serve solo per compilare, non per usare il programma dopo^),
-    echo oppure non e' stato trovato durante la compilazione.
-    echo.
-    echo Scorri in alto in questa finestra: se vedi scritte tipo
-    echo "python non e' riconosciuto come comando interno o esterno",
-    echo e' proprio questo. Manda quel testo a chi ti segue.
-    echo.
-    echo Le icone sul Desktop NON vengono toccate, per non lasciarle rotte.
+    echo Il motivo e' scritto qui sopra: manda quel testo a chi ti segue.
+    echo La versione precedente, se c'era, e' stata rimessa al suo posto.
     pause
     exit /b 1
 )
