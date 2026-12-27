@@ -49,7 +49,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.5"
+APP_VERSION = "3.6"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -658,7 +658,10 @@ def thumbnail_is_current(thumb_path, source_mtime):
 # nell'app cosi' si vede il progresso invece di scoprirlo per caso.
 PRECACHE_STATUS = {"running": False, "total": 0, "done": 0}
 PRECACHE_LOCK = threading.Lock()
-PRECACHE_WORKERS = 12  # librerie molto grandi impiegavano ore con solo 4
+# Con 12 letture insieme il NAS si saturava: 22 secondi per un elenco di 25
+# cartelle. Poche letture alla volta lasciano spazio a chi sta sfogliando.
+PRECACHE_WORKERS = 3
+THUMB_WORKERS = 3  # miniature richieste dallo schermo
 # Mentre si sfoglia, la creazione in sottofondo si ferma: 12 letture dal NAS
 # insieme rallentavano proprio le cartelle che si stavano aprendo.
 PRECACHE_PAUSE = 5  # secondi senza usare il programma prima di riprendere
@@ -672,8 +675,66 @@ def note_browsing():
         LAST_BROWSE = time.time()
 
 
+# Miniature chieste dal browser e non ancora pronte. La richiesta risponde
+# subito "non ancora" e il browser ripassa: nessuna richiesta resta in attesa,
+# quindi quelle gia' pronte compaiono sempre subito.
+WANTED = {}  # percorso -> ultima volta che il browser l'ha chiesta
+MAKING = set()
+FAILED = {}  # percorso -> quando e' fallita
+WANTED_LOCK = threading.Condition()
+WANTED_TTL = 6  # non richiesta da tot secondi: si e' cambiata cartella
+FAILED_TTL = 120  # poi si riprova
+_thumb_workers = []
+
+
+def request_thumbnail(rel):
+    """Mette in coda la miniatura. False se e' fallita da poco."""
+    with WANTED_LOCK:
+        if time.time() - FAILED.get(rel, 0) < FAILED_TTL:
+            return False
+        WANTED[rel] = time.time()
+        if not _thumb_workers:
+            for _ in range(THUMB_WORKERS):
+                worker = threading.Thread(target=thumbnail_worker, daemon=True)
+                worker.start()
+                _thumb_workers.append(worker)
+        WANTED_LOCK.notify_all()
+    return True
+
+
+def next_wanted():
+    with WANTED_LOCK:
+        while True:
+            now = time.time()
+            for rel, asked in list(WANTED.items()):
+                if now - asked > WANTED_TTL:
+                    del WANTED[rel]
+                elif rel not in MAKING:
+                    MAKING.add(rel)
+                    return rel
+            WANTED_LOCK.wait(1)
+
+
+def thumbnail_worker():
+    while True:
+        rel = next_wanted()
+        ok = False
+        try:
+            abs_source = safe_rel_path(rel)
+            ok = abs_source.is_file() and ensure_thumbnail(abs_source) is not None
+        except Exception as exc:  # il lavoratore non deve mai fermarsi
+            print(f"Miniatura non riuscita per {rel}: {exc}", file=sys.stderr)
+        with WANTED_LOCK:
+            MAKING.discard(rel)
+            WANTED.pop(rel, None)
+            if ok or (CACHE_ROOT / (rel + ".thumb.jpg")).is_file():
+                FAILED.pop(rel, None)
+            else:
+                FAILED[rel] = time.time()
+
+
 def wait_until_idle():
-    while time.time() - LAST_BROWSE < PRECACHE_PAUSE:
+    while WANTED or time.time() - LAST_BROWSE < PRECACHE_PAUSE:
         PRECACHE_STATUS["paused"] = True
         time.sleep(0.5)
     PRECACHE_STATUS["paused"] = False
@@ -703,6 +764,7 @@ def precache_thumbnails_worker(mtimes):
             if (FFMPEG_AVAILABLE or Path(rel).suffix.lower() not in VIDEO_EXTENSIONS)
             and not thumbnail_is_current(CACHE_ROOT / (rel + ".thumb.jpg"), mtime)
         ]
+        missing.sort(key=lambda rel: Path(rel).suffix.lower() in VIDEO_EXTENSIONS)
         PRECACHE_STATUS["total"] = len(missing)
         with concurrent.futures.ThreadPoolExecutor(max_workers=PRECACHE_WORKERS) as ex:
             list(ex.map(process, missing))
@@ -746,7 +808,7 @@ def add_cache_headers(response):
     # le ridownloada ogni volta dal server locale.
     # Gli errori non si tengono mai: un'anteprima fallita (es. ffmpeg non
     # ancora installato) restava vuota nel browser per un giorno intero.
-    if request.path.startswith(("/api/thumb", "/api/full")) and response.status_code < 400:
+    if request.path.startswith(("/api/thumb", "/api/full")) and response.status_code in (200, 206, 304):
         response.headers["Cache-Control"] = "private, max-age=86400"
     else:
         response.headers["Cache-Control"] = "no-store"
@@ -831,13 +893,11 @@ def api_thumb():
     cached = CACHE_ROOT / (rel + ".thumb.jpg")
     if rel and cached.is_file() and cached.stat().st_size > 0:
         return send_file(cached, mimetype="image/jpeg")
-    abs_source = safe_rel_path(rel)
-    if not abs_source.is_file():
+    if not rel:
         abort(404)
-    thumb_path = ensure_thumbnail(abs_source)
-    if thumb_path is None:
+    if not request_thumbnail(rel):
         abort(415, "Impossibile generare la miniatura")
-    return send_file(thumb_path, mimetype="image/jpeg")
+    return "", 202
 
 
 @app.route("/api/full")

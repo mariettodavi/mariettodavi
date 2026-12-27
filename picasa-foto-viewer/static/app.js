@@ -345,7 +345,6 @@ async function openFolder(path) {
   mainEl.scrollTop = 0;
   gridEl.innerHTML = "";
   cardsEl.innerHTML = "";
-  thumbQueue.length = 0;
   thumbObserver.disconnect();
   emptyMsgEl.classList.add("hidden");
   const loading = loadFolder(path);
@@ -404,33 +403,28 @@ function thumbUrl(path) {
   return `/api/thumb?r=2&path=${encodeURIComponent(path)}`;
 }
 
-// Il browser fa solo 6 richieste insieme: se le occupano le miniature lente
-// (NAS), elenchi e finestre restano in coda. Se ne caricano al massimo 4.
-const thumbQueue = [];
-let thumbsLoading = 0;
-
-function loadNextThumbs() {
-  while (thumbsLoading < 4 && thumbQueue.length) {
-    const img = thumbQueue.shift();
-    if (!img.isConnected) continue; // si e' gia' cambiata cartella
-    thumbsLoading++;
-    const done = () => {
-      thumbsLoading--;
-      loadNextThumbs();
-    };
-    img.addEventListener("load", done, { once: true });
-    img.addEventListener("error", done, { once: true });
-    img.src = img.dataset.src;
+// Il programma risponde sempre subito: 200 = miniatura pronta, 202 = la sta
+// preparando (si ripassa fra poco), altro = non si puo' fare.
+async function loadThumb(img) {
+  if (!img.isConnected) return; // si e' cambiata cartella: non serve piu'
+  let status = 0;
+  try {
+    status = (await fetch(img.dataset.src)).status;
+  } catch (err) {
+    // programma chiuso o in riavvio: si riprova
   }
+  if (!img.isConnected) return;
+  if (status === 200) img.src = img.dataset.src;
+  else if (status === 202 || status === 0) setTimeout(() => loadThumb(img), 1500);
+  else img.dispatchEvent(new Event("error"));
 }
 
 const thumbObserver = new IntersectionObserver((entries) => {
   entries.forEach((entry) => {
     if (!entry.isIntersecting) return;
     thumbObserver.unobserve(entry.target);
-    thumbQueue.push(entry.target);
+    loadThumb(entry.target);
   });
-  loadNextThumbs();
 }, { rootMargin: "300px" });
 
 function lazyThumb(img, path) {
@@ -542,10 +536,17 @@ function showLightboxImage() {
     lbImg.classList.remove("hidden");
     // La miniatura c'e' gia': si vede subito, mentre l'originale arriva
     // dal NAS.
-    lbImg.src = thumbUrl(photo.path);
+    lbImg.removeAttribute("src");
+    let fullShown = false;
+    const current = () =>
+      state.photos[state.lightboxIndex] === photo && !lightboxEl.classList.contains("hidden");
+    fetch(thumbUrl(photo.path)).then((resp) => {
+      if (resp.status === 200 && !fullShown && current()) lbImg.src = thumbUrl(photo.path);
+    });
     const full = new Image();
     full.onload = () => {
-      if (state.photos[state.lightboxIndex] !== photo || lightboxEl.classList.contains("hidden")) return;
+      if (!current()) return;
+      fullShown = true;
       lbImg.src = url;
       preloadNeighbours();
     };
