@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Picasa Foto Viewer</title>
+  <link rel="icon" href="{{ url_for('static', filename='picasa.ico') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script>
     document.documentElement.dataset.theme = localStorage.getItem("theme") || "light";

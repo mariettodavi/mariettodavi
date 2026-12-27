@@ -1,70 +1,42 @@
 @echo off
 title Picasa Foto Viewer - Installazione/Aggiornamento
 
-REM Cartella FISSA: il programma vive SEMPRE qui, qualunque sia la
-REM cartella da cui lanci questo file (Desktop, Download, ovunque).
-REM Cosi' non si creano piu' copie sparse in posti diversi e non si
-REM perde mai il filo di "qual e' quella giusta".
-REM E' dentro il profilo utente (non in C:\ direttamente) apposta:
-REM ogni account Windows normale ha sempre il permesso di scrivere qui,
-REM senza bisogno di "Esegui come amministratore".
+REM Il programma vive SEMPRE in questa cartella, da qualunque posto si lanci
+REM questo file. Non si crea nessun .exe: si avvia con Python (pythonw), cosi'
+REM Windows e l'antivirus non hanno un programma sconosciuto da bloccare.
 set "TARGET_DIR=%USERPROFILE%\PicasaFotoViewer\"
 set "ZIP_URL=https://github.com/mariettodavi/mariettodavi/archive/refs/heads/claude/nuovo-progetto-foto-picasa-4d56p7.zip"
 set "WORK_DIR=%TEMP%\picasa_update_%RANDOM%"
 set "ZIP_FILE=%WORK_DIR%\update.zip"
-set "DESKTOP=%USERPROFILE%\Desktop"
 
 echo ============================================
 echo   Picasa Foto Viewer - Installazione/Aggiornamento
 echo ============================================
 echo.
-echo Il programma vive sempre in: %TARGET_DIR%
-echo (non importa da dove hai lanciato questo file)
-echo.
 
-echo [1/6] Chiudo l'app se e' in esecuzione...
+echo [1/5] Chiudo il programma se e' aperto...
 taskkill /IM PicasaFotoViewer.exe /F >nul 2>&1
-REM Un momento perche' Windows rilasci il file del programma appena chiuso.
-ping -n 3 127.0.0.1 >nul
+REM Chiude solo chi sta usando la porta del viewer, non gli altri Python.
+powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }"
 
 mkdir "%TARGET_DIR%" 2>nul
-if not exist "%TARGET_DIR%" (
-    echo.
-    echo ============================================
-    echo   ERRORE: non riesco a creare la cartella
-    echo   %TARGET_DIR%
-    echo ============================================
-    echo Prova a fare click destro su questo file e scegliere
-    echo "Esegui come amministratore", poi riprova.
-    pause
-    exit /b 1
-)
-
 mkdir "%WORK_DIR%" 2>nul
 
-echo [2/6] Scarico l'ultima versione da GitHub...
-powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; try { Invoke-WebRequest -Uri '%ZIP_URL%' -OutFile '%ZIP_FILE%' -UseBasicParsing } catch { exit 1 }"
+echo [2/5] Scarico l'ultima versione...
+powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; try { Invoke-WebRequest -Uri $env:ZIP_URL -OutFile $env:ZIP_FILE -UseBasicParsing } catch { exit 1 }"
 if not exist "%ZIP_FILE%" (
-    echo.
-    echo ERRORE: il download non e' riuscito. Controlla la connessione internet e riprova.
-    pause
-    exit /b 1
+    echo ERRORE: il download non e' riuscito. Controlla internet e riprova.
+    goto fine
 )
-
-echo [3/6] Estraggo i file scaricati...
-powershell -NoProfile -Command "Expand-Archive -Path '%ZIP_FILE%' -DestinationPath '%WORK_DIR%\extracted' -Force"
-
+powershell -NoProfile -Command "Expand-Archive -Path $env:ZIP_FILE -DestinationPath (Join-Path $env:WORK_DIR 'extracted') -Force"
 set "SOURCE_DIR="
 for /d %%D in ("%WORK_DIR%\extracted\*") do set "SOURCE_DIR=%%D\picasa-foto-viewer"
-
-if not exist "%SOURCE_DIR%" (
-    echo.
-    echo ERRORE: non trovo la cartella picasa-foto-viewer nello zip scaricato.
-    pause
-    exit /b 1
+if not exist "%SOURCE_DIR%\app.py" (
+    echo ERRORE: il file scaricato non contiene il programma.
+    goto fine
 )
 
-echo [4/6] Controllo se ci sono dati da versioni vecchie da salvare prima di pulire...
+echo [3/5] Copio il programma...
 set "OLD_DIST=%TARGET_DIR%dist"
 set "NEW_DATA_DIR=%LOCALAPPDATA%\PicasaFotoViewer"
 if exist "%OLD_DIST%\config.json" if not exist "%NEW_DATA_DIR%\config.json" (
@@ -87,81 +59,59 @@ if exist "%OLD_DIST%\perf.log" if not exist "%NEW_DATA_DIR%\perf.log" (
     move "%OLD_DIST%\perf.log" "%NEW_DATA_DIR%\perf.log" >nul
 )
 
-echo Sostituisco i file del programma con quelli nuovi...
-if exist "%TARGET_DIR%build" rmdir /s /q "%TARGET_DIR%build"
-del /q "%TARGET_DIR%*.spec" >nul 2>&1
-
-REM robocopy invece di xcopy: xcopy continuava a rompersi con
-REM "Numero di parametri non valido" con questi percorsi, senza un modo
-REM affidabile di verificarne il motivo esatto. robocopy e' incluso in
-REM tutte le versioni moderne di Windows, gestisce meglio le virgolette,
-REM e puo' escludere aggiorna.bat per nome (/XF) senza bisogno di un file
-REM di elenco esclusioni separato: cosi' non tocca mai se stesso mentre
-REM e' in esecuzione.
-REM Nota: il codice di uscita di robocopy NON segue la convenzione
-REM normale (0 = successo): 0-7 sono tutti forme di successo. Per questo
-REM il controllo vero non e' sul codice di uscita, ma subito dopo,
-REM verificando che app.py sia stato copiato per davvero.
 set "TARGET_DIR_DEST=%TARGET_DIR:~0,-1%"
 robocopy "%SOURCE_DIR%" "%TARGET_DIR_DEST%" /E /XF aggiorna.bat >nul
-
 rmdir /s /q "%WORK_DIR%" 2>nul
-
 if not exist "%TARGET_DIR%app.py" (
-    echo.
-    echo ============================================
-    echo   ERRORE: la copia dei file non e' riuscita
-    echo ============================================
-    echo Non trovo app.py dentro %TARGET_DIR%
-    echo Nessuna icona verra' creata/modificata sul Desktop.
-    pause
-    exit /b 1
+    echo ERRORE: la copia dei file non e' riuscita.
+    goto fine
 )
 
-echo [5/6] Ricompilo l'eseguibile (puo' richiedere qualche minuto)...
-echo.
-REM Il programma vecchio si mette da parte, non si cancella: se la
-REM compilazione fallisce torna al suo posto e si puo' continuare a usarlo.
-set "EXE=%TARGET_DIR%dist\PicasaFotoViewer.exe"
-set "EXE_OLD=%TARGET_DIR%dist\PicasaFotoViewer.vecchio.exe"
-if exist "%EXE%" move /y "%EXE%" "%EXE_OLD%" >nul
-if exist "%EXE%" (
-    echo.
-    echo ERRORE: il programma e' ancora aperto. Chiudilo con Esci e riprova.
-    pause
-    exit /b 1
+echo [4/5] Controllo Python...
+call :cerca_python
+if not defined PYEXE (
+    echo Python non c'e': lo installo, ci vuole qualche minuto...
+    winget install -e --id Python.Python.3.13 --scope user --silent --accept-package-agreements --accept-source-agreements
+    call :cerca_python
 )
-
-call "%TARGET_DIR%build_exe.bat" auto
-
-if not exist "%EXE%" (
-    if exist "%EXE_OLD%" move /y "%EXE_OLD%" "%EXE%" >nul
+if not defined PYEXE (
     echo.
-    echo ============================================
-    echo   ERRORE: la compilazione non e' riuscita
-    echo ============================================
-    echo Non trovo PicasaFotoViewer.exe dentro %TARGET_DIR%dist
-    echo.
-    echo Il motivo e' scritto qui sopra: manda quel testo a chi ti segue.
-    echo La versione precedente, se c'era, e' stata rimessa al suo posto.
-    pause
-    exit /b 1
+    echo ERRORE: non riesco a installare Python da solo.
+    echo Installalo da https://www.python.org/downloads/ e rilancia questo file.
+    goto fine
 )
+echo Uso Python: %PYEXE%
+"%PYEXE%" -m pip install --disable-pip-version-check -q -r "%TARGET_DIR%requirements.txt"
+"%PYEXE%" -c "import flask, PIL, pystray"
+if errorlevel 1 (
+    echo ERRORE: le librerie non si sono installate. Manda il testo qui sopra.
+    goto fine
+)
+set "PYW=%PYEXE:python.exe=pythonw.exe%"
+del /q "%TARGET_DIR%dist\PicasaFotoViewer*.exe" >nul 2>&1
 
-echo [6/6] Sistemo le icone sul Desktop...
-powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; $s1 = $w.CreateShortcut('%DESKTOP%\Picasa Foto Viewer.lnk'); $s1.TargetPath = '%TARGET_DIR%dist\PicasaFotoViewer.exe'; $s1.WorkingDirectory = '%TARGET_DIR%dist'; $s1.Save(); $s2 = $w.CreateShortcut('%DESKTOP%\Aggiorna Picasa Foto Viewer.lnk'); $s2.TargetPath = '%TARGET_DIR%aggiorna.bat'; $s2.WorkingDirectory = '%TARGET_DIR%'; $s2.Save()"
+echo [5/5] Creo le icone sul Desktop e apro il programma...
+powershell -NoProfile -Command "$d=$env:TARGET_DIR; $w=New-Object -ComObject WScript.Shell; $desk=[Environment]::GetFolderPath('Desktop'); $s=$w.CreateShortcut((Join-Path $desk 'Picasa Foto Viewer.lnk')); $s.TargetPath=$env:PYW; $s.Arguments='app.py'; $s.WorkingDirectory=$d; $s.IconLocation=(Join-Path $d 'static\picasa.ico'); $s.Save(); $a=$w.CreateShortcut((Join-Path $desk 'Aggiorna Picasa Foto Viewer.lnk')); $a.TargetPath=(Join-Path $d 'Installa Picasa Foto.bat'); $a.Arguments=''; $a.WorkingDirectory=$d; $a.IconLocation=(Join-Path $d 'static\picasa.ico'); $a.Save()"
+start "" /d "%TARGET_DIR_DEST%" "%PYW%" app.py
 
 echo.
 echo ============================================
 echo   Fatto!
 echo ============================================
+echo Sul Desktop ci sono le icone "Picasa Foto Viewer" (apre il programma)
+echo e "Aggiorna Picasa Foto Viewer".
+
+:fine
 echo.
-echo Sul Desktop trovi ora due icone, usa sempre e solo quelle,
-echo non cercare piu' file dentro le cartelle:
-echo.
-echo   - "Picasa Foto Viewer"           per APRIRE il programma
-echo   - "Aggiorna Picasa Foto Viewer"  per AGGIORNARLO in futuro
-echo.
-echo (I tuoi dati - indice, miniature, configurazione Immich - sono al
-echo  sicuro: non stanno in questa cartella, quindi non sono stati toccati.)
 pause
+exit /b 0
+
+:cerca_python
+REM Il comando "python" puo' portare all'avviso del Microsoft Store anche se
+REM Python c'e': si cerca prima l'eseguibile vero.
+set "PYEXE="
+for %%V in (3.9 3.10 3.11 3.12 3.13 3.14 3.15) do if exist "%LOCALAPPDATA%\Python\pythoncore-%%V-64\python.exe" set "PYEXE=%LOCALAPPDATA%\Python\pythoncore-%%V-64\python.exe"
+if not defined PYEXE for %%V in (39 310 311 312 313 314 315) do if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" set "PYEXE=%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe"
+if not defined PYEXE for /f "delims=" %%P in ('py -3 -c "import sys;print(sys.executable)" 2^>nul') do set "PYEXE=%%P"
+if not defined PYEXE for /f "delims=" %%P in ('python -c "import sys;print(sys.executable)" 2^>nul') do set "PYEXE=%%P"
+exit /b 0

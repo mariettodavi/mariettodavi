@@ -53,52 +53,28 @@ Per aprire e aggiornare il programma nella vita di tutti i giorni usa
 
 Non serve mai cercare file dentro le cartelle a mano.
 
-## Prima installazione (una volta sola)
+## Installazione su un PC (una volta sola)
 
-1. Scarica questo unico file:
-   `https://raw.githubusercontent.com/mariettodavi/mariettodavi/claude/nuovo-progetto-foto-picasa-4d56p7/picasa-foto-viewer/aggiorna.bat`
-   (salvalo dove preferisci, es. Download — la posizione da cui lo lanci
-   non conta, perché installa sempre in `%USERPROFILE%\PicasaFotoViewer`).
-2. Doppio click su quel file. Fa tutto da solo:
-   - scarica l'ultima versione del programma da GitHub
-   - la mette in `%USERPROFILE%\PicasaFotoViewer`
-   - compila `PicasaFotoViewer.exe` (serve Python installato solo per
-     questo passaggio, non per usare il programma dopo)
-   - crea le due icone sul Desktop descritte sopra
-3. Da quel momento, per aprire il programma usa sempre l'icona
-   "Picasa Foto Viewer" sul Desktop.
+1. Copia sul PC il file **`Installa Picasa Foto.bat`** e fai doppio click. Se
+   Windows mostra "Windows ha protetto il PC", premi "Ulteriori informazioni"
+   e poi "Esegui comunque".
+2. Scarica il programma, installa Python se manca, crea le due icone sul
+   Desktop e apre il viewer. Non crea nessun `.exe`: il programma gira con
+   `pythonw`, senza finestre nere.
 
-Ogni passaggio termina sempre con un messaggio e "premi un tasto per
-continuare", quindi la finestra non si chiude mai da sola senza farti
-leggere cosa è successo.
+Per avere anche i badge Immich, metti `config.json` (lo trovi in
+`%LOCALAPPDATA%\PicasaFotoViewer` sul PC già configurato) accanto al file di
+installazione: viene copiato se sul PC non ce n'è già uno. Contiene la API
+key, quindi tienilo per te.
 
-## Come aggiornare a una versione nuova (procedura guidata)
+Il PC deve poter aprire `\\FS6706T-EC49\Picasa - Foto` da Esplora file.
 
-Doppio click sull'icona **"Aggiorna Picasa Foto Viewer"** sul Desktop.
-Fa tutto da solo, senza dover scaricare zip o copiare file a mano:
+## Come aggiornare
 
-1. Chiude l'app se è aperta
-2. Scarica l'ultima versione da GitHub
-3. Sostituisce i file del programma con quelli nuovi (sempre dentro
-   `%USERPROFILE%\PicasaFotoViewer`, mai altrove)
-4. Ricompila `PicasaFotoViewer.exe`
-5. Ricrea le icone sul Desktop (utile anche se le avessi cancellate per
-   sbaglio)
-
-Serve solo premere Invio un paio di volte quando richiesto. Serve una
-connessione internet e Python già installato.
-
-Indice, cache delle miniature e `config.json` **non stanno dentro
-`%USERPROFILE%\PicasaFotoViewer`**: vivono in una cartella fissa a parte, nel tuo
-profilo Windows (`%LOCALAPPDATA%\PicasaFotoViewer`), che l'aggiornamento
-non tocca mai — quindi non li perdi né devi copiarli a mano da nessuna
-parte.
-
-**Nota una tantum**: se stai aggiornando da una versione precedente alla
-2.17, la primissima volta che apri la nuova build l'app sposta da sola
-(una volta sola) `config.json`, `index.db` e `thumb_cache` dalla vecchia
-posizione (dentro `dist`) a quella nuova fissa — non serve fare nulla di
-manuale, nemmeno stavolta.
+Doppio click su **"Aggiorna Picasa Foto Viewer"** sul Desktop. Chiude il
+programma, scarica l'ultima versione e lo riapre. Indice, miniature e
+`config.json` stanno in `%LOCALAPPDATA%\PicasaFotoViewer` e non vengono
+toccati.
 
 ## Come chiudere l'app
 
@@ -112,9 +88,6 @@ Chiudere solo la scheda del browser NON chiude l'app: resta accesa in
 background (comodo, così la riapri istantaneamente), ma se vuoi
 davvero spegnerla — ad esempio prima di installare una versione nuova —
 usa "Esci" dall'icona nella barra.
-
-Se stai ancora usando `run.bat` invece dell'eseguibile, quello mostra
-una normale finestra nera: chiudi quella.
 
 ## Se apri l'app mentre è già aperta
 
@@ -229,14 +202,9 @@ sostituita, l'app se ne accorge da sola e rigenera la sua miniatura.
 
 ## Requisiti
 
-- Windows.
-- Per creare l'eseguibile (`build_exe.bat`, una volta sola): Python 3.9+.
-  Dopo, l'eseguibile non richiede più nulla.
-- Per usare invece `run.bat` senza creare l'eseguibile: Python 3.9+
-  installato sempre, con `Flask` e `Pillow` (installati in automatico da
-  `run.bat`).
-- Accesso di rete al NAS (`\\FS6706T-EC49\Picasa - Foto` deve essere
-  raggiungibile).
+- Windows 10 o 11.
+- Python 3.9 o più recente (se manca lo installa il file di installazione).
+- Accesso di rete al NAS (`\\FS6706T-EC49\Picasa - Foto`).
 
 L'app resta in ascolto solo sul tuo PC (`127.0.0.1`), non è raggiungibile
 da altri dispositivi in rete.
@@ -244,8 +212,7 @@ da altri dispositivi in rete.
 ## Cambiare il percorso del NAS
 
 Se cambia il nome del NAS o della cartella condivisa, modifica la riga
-`NAS_ROOT` all'inizio di `app.py` e ricrea l'eseguibile con
-`build_exe.bat` (se lo usi):
+`NAS_ROOT` all'inizio di `app.py`:
 
 ```python
 NAS_ROOT = Path(r"\\FS6706T-EC49\Picasa - Foto")

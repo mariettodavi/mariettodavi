@@ -49,7 +49,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.2"
+APP_VERSION = "3.3"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -1123,8 +1123,7 @@ def main():
                 "Picasa Foto Viewer",
                 "È rimasta accesa in background una versione precedente del programma "
                 f"(v{running_version}, questa e' v{APP_VERSION}).\n\n"
-                "Apri Gestione Attività (Ctrl+Shift+Esc), cerca \"PicasaFotoViewer.exe\" "
-                "(o \"python.exe\" se stavi usando run.bat), terminala, poi riapri "
+                "Chiudila con \"Esci\" dall'icona vicino all'orologio, poi riapri "
                 "questo programma.",
             )
         return
@@ -1163,6 +1162,9 @@ def main():
 
 
 def build_tray_icon_image():
+    icon_file = Path(app.root_path) / "static" / "picasa.ico"
+    if icon_file.is_file():
+        return Image.open(icon_file)
     size = 64
     img = Image.new("RGB", (size, size), (15, 17, 21))
     draw = ImageDraw.Draw(img)
