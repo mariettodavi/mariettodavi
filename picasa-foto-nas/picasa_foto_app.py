@@ -11,10 +11,13 @@ Flusso:
 """
 
 import os
+import re
 import zipfile
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
+
+APP_VERSION = "2.0"
 
 # Percorso di destinazione sul NAS. Modifica qui se cambia il nome del NAS
 # o della cartella condivisa.
@@ -25,11 +28,21 @@ DOWNLOADS_DIR = os.path.join(os.path.expanduser("~"), "Downloads")
 
 INVALID_FOLDER_CHARS = r'\/:*?"<>|'
 
+# Immich aggiunge data e ora al nome dello zip che fa scaricare, es.
+# "Palazzo regione 08-12-2026-20261227_171936.zip" (e "+1", "+2"... se lo
+# divide in piu' parti). Si toglie dal nome proposto per la cartella.
+IMMICH_ZIP_SUFFIX = re.compile(r"-\d{8}_\d{6}(\+\d+)?$")
+
+
+def suggested_folder_name(zip_path):
+    name = os.path.splitext(os.path.basename(zip_path))[0]
+    return IMMICH_ZIP_SUFFIX.sub("", name)
+
 
 class PicasaFotoApp:
     def __init__(self, root):
         self.root = root
-        root.title("Picasa Foto - Estrai su NAS")
+        root.title(f"Picasa Foto - Estrai su NAS  (versione {APP_VERSION})")
         root.geometry("560x500")
         root.resizable(False, False)
 
@@ -184,49 +197,55 @@ class PicasaFotoApp:
         ready = bool(self.zip_path.get()) and os.path.isdir(self.current_dir())
         self.extract_btn.config(state="normal" if ready else "disabled")
 
+    def ask_folder_name(self, target_dir, target_label, proposed):
+        """Chiede il nome della nuova cartella. None se si annulla."""
+        while True:
+            name = simpledialog.askstring(
+                "Nome della cartella",
+                f'Come vuoi chiamare la cartella?\nVerrà creata dentro: {target_label}',
+                initialvalue=proposed,
+                parent=self.root,
+            )
+            if name is None:
+                return None
+            # Windows toglie da solo punti e spazi in fondo ai nomi.
+            name = name.strip().rstrip(". ")
+            if not name or any(ch in name for ch in INVALID_FOLDER_CHARS):
+                messagebox.showerror(
+                    "Nome non valido",
+                    "Il nome non può essere vuoto o contenere: " + INVALID_FOLDER_CHARS,
+                )
+            elif os.path.exists(os.path.join(target_dir, name)):
+                messagebox.showerror(
+                    "Nome già usato",
+                    f'"{name}" esiste già qui. Scrivi un nome diverso.',
+                )
+                proposed = name
+            else:
+                return name
+
     def start_extract(self):
+        zip_path = self.zip_path.get()
         target_dir = self.current_dir()
         target_label = self.display_path()
-        zip_name = os.path.splitext(os.path.basename(self.zip_path.get()))[0]
-        if not messagebox.askyesno(
-            "Conferma estrazione",
-            f'Verrà creata la cartella "{zip_name}" dentro:\n"{target_label}"\n'
-            "e le foto dello zip andranno lì dentro. Procedere?",
-        ):
+        name = self.ask_folder_name(target_dir, target_label, suggested_folder_name(zip_path))
+        if name is None:
             return
         self.extract_btn.config(state="disabled")
         self.set_status("Estrazione in corso...")
         threading.Thread(
-            target=self.extract, args=(target_dir, target_label), daemon=True
+            target=self.extract,
+            args=(zip_path, os.path.join(target_dir, name), f"{target_label} / {name}"),
+            daemon=True,
         ).start()
 
-    def extract(self, target_dir, target_label):
-        zip_path = self.zip_path.get()
-
+    def extract(self, zip_path, extract_dir, extract_label):
         if not os.path.isfile(zip_path):
             self.report_error("Il file ZIP selezionato non esiste più.")
             return
+        target_dir = os.path.dirname(extract_dir)
         if not os.path.isdir(target_dir):
             self.report_error(f"La cartella di destinazione non esiste: {target_dir}")
-            return
-
-        # Lo zip va sempre estratto dentro una sua sottocartella (con lo
-        # stesso nome dello zip), non direttamente nella cartella scelta:
-        # altrimenti se lo zip contiene le foto senza una sua cartella
-        # dentro, finivano mescolate con quello che c'era gia' nella
-        # cartella di destinazione, perdendo il fatto che erano un gruppo
-        # a se'. Se il nome esiste gia', si aggiunge un numero.
-        zip_name = os.path.splitext(os.path.basename(zip_path))[0]
-        extract_dir = os.path.join(target_dir, zip_name)
-        counter = 2
-        while os.path.exists(extract_dir):
-            extract_dir = os.path.join(target_dir, f"{zip_name} ({counter})")
-            counter += 1
-
-        try:
-            os.makedirs(extract_dir)
-        except OSError as exc:
-            self.report_error(f"Impossibile creare la cartella \"{os.path.basename(extract_dir)}\": {exc}")
             return
 
         try:
@@ -235,6 +254,7 @@ class PicasaFotoApp:
                 if bad_file:
                     self.report_error(f"File ZIP corrotto: {bad_file}")
                     return
+                os.makedirs(extract_dir)
                 zf.extractall(extract_dir)
         except zipfile.BadZipFile:
             self.report_error("Il file selezionato non è un archivio ZIP valido.")
@@ -242,8 +262,6 @@ class PicasaFotoApp:
         except OSError as exc:
             self.report_error(f"Errore durante l'estrazione: {exc}")
             return
-
-        target_label = f"{target_label} / {os.path.basename(extract_dir)}"
 
         try:
             os.remove(zip_path)
@@ -261,7 +279,7 @@ class PicasaFotoApp:
         self.root.after(
             0,
             lambda: self.set_status(
-                f'Fatto! Foto estratte in "{target_label}" e zip cancellato da Download.',
+                f'Fatto! Foto estratte in "{extract_label}" e zip cancellato da Download.',
                 "green",
             ),
         )
