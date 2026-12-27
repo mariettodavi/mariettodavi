@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file, render_template
-from PIL import Image, ImageDraw, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 
 try:
     import pystray
@@ -47,7 +47,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "2.22"
+APP_VERSION = "3.0"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -170,8 +170,10 @@ def load_config():
 # ---------------------------------------------------------------------------
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
+    # WAL: mentre l'indice viene riscritto, sfogliare continua a funzionare.
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS folders ("
         "path TEXT PRIMARY KEY, parent TEXT NOT NULL, name TEXT NOT NULL)"
@@ -277,41 +279,88 @@ def refresh_immich_albums_async():
     threading.Thread(target=refresh_immich_albums, daemon=True).start()
 
 
-# Stato dell'ultima (ri)costruzione dell'indice, mostrato nell'interfaccia
-# durante la primissima apertura: senza questo, mentre gira os.walk() su
-# tutto il NAS (puo' richiedere ore su una libreria grande via rete) la
-# pagina restava vuota senza dire perche', sembrando bloccata o rotta.
+# Stato dell'ultima lettura del NAS, mostrato nell'interfaccia.
 INDEX_STATUS = {"running": False}
+INDEX_LOCK = threading.Lock()  # una sola scansione alla volta
+DB_WRITE_LOCK = threading.Lock()
+# Aumenta ad ogni rinomina/spostamento/eliminazione fatti dall'app: se
+# succede mentre il NAS viene letto, la lettura e' superata e va rifatta.
+TREE_CHANGES = 0
+
+
+def scan_nas():
+    """Legge l'albero del NAS in memoria, senza toccare l'indice.
+
+    Ritorna (cartelle, foto, date_di_modifica), oppure None se il NAS non e'
+    raggiungibile. scandir su Windows fornisce le date insieme all'elenco,
+    quindi non serve interrogare il NAS file per file.
+    """
+    folders, photos, mtimes = [], [], {}
+    pending = [""]
+    while pending:
+        rel = pending.pop()
+        try:
+            with os.scandir(NAS_ROOT / rel if rel else NAS_ROOT) as it:
+                entries = list(it)
+        except OSError:
+            if not rel:
+                return None
+            continue
+        for entry in entries:
+            child = f"{rel}/{entry.name}" if rel else entry.name
+            try:
+                if entry.is_dir():
+                    folders.append((child, rel, entry.name))
+                    if not entry.is_symlink():
+                        pending.append(child)
+                elif Path(entry.name).suffix.lower() in MEDIA_EXTENSIONS:
+                    mtimes[child] = entry.stat().st_mtime
+                    photos.append((child, rel, entry.name))
+            except OSError:
+                continue
+    # Se il NAS e' caduto a meta', non sostituire l'indice con uno monco.
+    if not NAS_ROOT.is_dir():
+        return None
+    return folders, photos, mtimes
 
 
 def rebuild_index():
-    """Rilegge tutto l'albero dal NAS e ricostruisce l'indice locale."""
-    INDEX_STATUS["running"] = True
-    try:
-        conn = get_db()
-        with conn:
-            conn.execute("DELETE FROM folders")
-            conn.execute("DELETE FROM photos")
-            for dirpath, dirnames, filenames in os.walk(NAS_ROOT):
-                dirnames.sort(key=str.lower)
-                rel_dir = os.path.relpath(dirpath, NAS_ROOT)
-                rel_dir = "" if rel_dir == "." else rel_dir.replace("\\", "/")
-                for name in dirnames:
-                    child_rel = f"{rel_dir}/{name}" if rel_dir else name
-                    conn.execute(
-                        "INSERT INTO folders(path, parent, name) VALUES (?, ?, ?)",
-                        (child_rel, rel_dir, name),
-                    )
-                for name in filenames:
-                    if Path(name).suffix.lower() in MEDIA_EXTENSIONS:
-                        child_rel = f"{rel_dir}/{name}" if rel_dir else name
-                        conn.execute(
-                            "INSERT INTO photos(path, folder, name) VALUES (?, ?, ?)",
-                            (child_rel, rel_dir, name),
+    """Rilegge il NAS e aggiorna l'indice locale.
+
+    Ritorna {percorso: data di modifica} delle foto, oppure None.
+    """
+    with INDEX_LOCK:
+        INDEX_STATUS["running"] = True
+        try:
+            while True:
+                changes_before = TREE_CHANGES
+                result = scan_nas()
+                if result is None:
+                    return None
+                folders, photos, mtimes = result
+                with DB_WRITE_LOCK:
+                    if changes_before != TREE_CHANGES:
+                        continue
+                    conn = get_db()
+                    with conn:
+                        conn.execute("DELETE FROM folders")
+                        conn.execute("DELETE FROM photos")
+                        conn.executemany(
+                            "INSERT INTO folders(path, parent, name) VALUES (?, ?, ?)", folders
                         )
-        conn.close()
-    finally:
-        INDEX_STATUS["running"] = False
+                        conn.executemany(
+                            "INSERT INTO photos(path, folder, name) VALUES (?, ?, ?)", photos
+                        )
+                    conn.close()
+                return mtimes
+        finally:
+            INDEX_STATUS["running"] = False
+
+
+def refresh_then_precache():
+    mtimes = rebuild_index()
+    if mtimes is not None:
+        precache_thumbnails_worker(mtimes)
 
 
 def folder_matches_immich_album(folder_name, immich_names_lower):
@@ -354,6 +403,35 @@ def db_list_subfolders(rel, show_hidden=False):
             "photoCount": row["photo_count"],
         })
     return result
+
+
+def add_covers(folders, show_hidden):
+    """Aggiunge a ogni cartella la foto di copertina e il totale delle foto
+    (comprese le sottocartelle). Legge solo l'indice locale."""
+    visible = "" if show_hidden else (
+        " AND NOT EXISTS(SELECT 1 FROM hidden_folders h WHERE photos.folder = h.path "
+        "OR (photos.folder >= h.path || '/' AND photos.folder < h.path || '0'))"
+    )
+    conn = get_db()
+    for folder in folders:
+        path = folder["path"]
+        # "0" e' il carattere subito dopo "/": l'intervallo prende tutte e
+        # sole le sottocartelle, usando l'indice.
+        where = "(folder = ? OR (folder >= ? AND folder < ?))" + visible
+        args = (path, path + "/", path + "0")
+        folder["totalCount"] = conn.execute(
+            f"SELECT COUNT(*) FROM photos WHERE {where}", args
+        ).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT path, name FROM photos WHERE {where} "
+            "ORDER BY folder, name COLLATE NOCASE LIMIT 20",
+            args,
+        ).fetchall()
+        images = [r for r in rows if Path(r["name"]).suffix.lower() in IMAGE_EXTENSIONS]
+        chosen = images or rows
+        folder["cover"] = chosen[0]["path"] if chosen else None
+    conn.close()
+    return folders
 
 
 def db_list_photos(rel):
@@ -478,7 +556,8 @@ def generate_image_thumbnail(abs_source, thumb_path):
             # smartphone (spesso 12+ megapixel) e' molte volte piu' veloce
             # ed e' pensato apposta per generare miniature.
             img.draft("RGB", THUMB_SIZE)
-            img = img.convert("RGB")
+            # Le foto da telefono scattate in verticale vanno ruotate.
+            img = ImageOps.exif_transpose(img).convert("RGB")
             img.thumbnail(THUMB_SIZE)
             img.save(thumb_path, "JPEG", quality=85)
     except (UnidentifiedImageError, OSError):
@@ -519,14 +598,24 @@ def ensure_thumbnail(abs_source):
         source_mtime = abs_source.stat().st_mtime
     except OSError:
         return None
-    if thumb_path.exists() and thumb_path.stat().st_mtime >= source_mtime:
+    if thumbnail_is_current(thumb_path, source_mtime):
         return thumb_path
     thumb_path.parent.mkdir(parents=True, exist_ok=True)
+    # Nome corto apposta: su Windows i percorsi lunghi hanno un limite.
+    tmp_path = thumb_path.parent / f"~{threading.get_ident()}.tmp.jpg"
     start = time.time()
     if abs_source.suffix.lower() in VIDEO_EXTENSIONS:
-        ok = generate_video_thumbnail(abs_source, thumb_path)
+        ok = generate_video_thumbnail(abs_source, tmp_path)
     else:
-        ok = generate_image_thumbnail(abs_source, thumb_path)
+        ok = generate_image_thumbnail(abs_source, tmp_path)
+    try:
+        if ok:
+            os.replace(tmp_path, thumb_path)
+        else:
+            tmp_path.unlink(missing_ok=True)
+    except OSError:
+        ok = False
+        tmp_path.unlink(missing_ok=True)
     if not ok:
         return None
     elapsed = time.time() - start
@@ -539,6 +628,14 @@ def ensure_thumbnail(abs_source):
     return thumb_path
 
 
+def thumbnail_is_current(thumb_path, source_mtime):
+    try:
+        info = thumb_path.stat()
+    except OSError:
+        return False
+    return info.st_size > 0 and info.st_mtime >= source_mtime
+
+
 # Stato della pre-generazione delle miniature in background, mostrato
 # nell'app cosi' si vede il progresso invece di scoprirlo per caso.
 PRECACHE_STATUS = {"running": False, "total": 0, "done": 0}
@@ -546,34 +643,42 @@ PRECACHE_LOCK = threading.Lock()
 PRECACHE_WORKERS = 12  # librerie molto grandi impiegavano ore con solo 4
 
 
-def precache_thumbnails_worker():
-    if PRECACHE_STATUS["running"]:
-        return  # gia' in corso, non farne partire un altro insieme
-    conn = get_db()
-    paths = [row["path"] for row in conn.execute("SELECT path FROM photos")]
-    conn.close()
-
+def precache_thumbnails_worker(mtimes):
+    """Crea solo le miniature che mancano. Il confronto e' fra la data letta
+    durante la scansione e la cache locale: per le foto gia' pronte il NAS
+    non viene toccato."""
     with PRECACHE_LOCK:
-        PRECACHE_STATUS["running"] = True
-        PRECACHE_STATUS["total"] = len(paths)
-        PRECACHE_STATUS["done"] = 0
+        if PRECACHE_STATUS["running"]:
+            return  # gia' in corso, non farne partire un altro insieme
+        PRECACHE_STATUS.update(running=True, total=0, done=0)
 
     def process(rel):
-        abs_source = (NAS_ROOT / rel).resolve()
-        ensure_thumbnail(abs_source)
-        with PRECACHE_LOCK:
-            PRECACHE_STATUS["done"] += 1
+        try:
+            ensure_thumbnail((NAS_ROOT / rel).resolve())
+        finally:
+            with PRECACHE_LOCK:
+                PRECACHE_STATUS["done"] += 1
 
     try:
+        missing = [
+            rel
+            for rel, mtime in mtimes.items()
+            if (FFMPEG_AVAILABLE or Path(rel).suffix.lower() not in VIDEO_EXTENSIONS)
+            and not thumbnail_is_current(CACHE_ROOT / (rel + ".thumb.jpg"), mtime)
+        ]
+        PRECACHE_STATUS["total"] = len(missing)
         with concurrent.futures.ThreadPoolExecutor(max_workers=PRECACHE_WORKERS) as ex:
-            list(ex.map(process, paths))
+            list(ex.map(process, missing))
     finally:
         with PRECACHE_LOCK:
             PRECACHE_STATUS["running"] = False
 
 
-def precache_thumbnails_async():
-    threading.Thread(target=precache_thumbnails_worker, daemon=True).start()
+def record_tree_change(db_update, *args):
+    global TREE_CHANGES
+    TREE_CHANGES += 1
+    with DB_WRITE_LOCK:
+        db_update(*args)
 
 
 def error_response(message, status):
@@ -603,7 +708,7 @@ def add_cache_headers(response):
     # file, quindi navigare avanti e indietro tra le stesse cartelle non
     # le ridownloada ogni volta dal server locale.
     if request.path.startswith("/api/thumb") or request.path.startswith("/api/full"):
-        response.headers["Cache-Control"] = "private, max-age=3600"
+        response.headers["Cache-Control"] = "private, max-age=86400"
     else:
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -628,7 +733,10 @@ def api_ping():
 def api_tree():
     rel = normalize_rel(request.args.get("path", ""))
     show_hidden = request.args.get("showHidden") == "1"
-    return jsonify(db_list_subfolders(rel, show_hidden))
+    folders = db_list_subfolders(rel, show_hidden)
+    if request.args.get("covers") == "1":
+        add_covers(folders, show_hidden)
+    return jsonify(folders)
 
 
 @app.route("/api/photos")
@@ -641,9 +749,11 @@ def api_photos():
 def api_reindex():
     if not NAS_ROOT.is_dir():
         return error_response(f"Impossibile raggiungere il NAS: {NAS_ROOT}", 503)
-    rebuild_index()
     refresh_immich_albums_async()
-    precache_thumbnails_async()
+    if not INDEX_STATUS["running"]:
+        # Subito "running", cosi' l'interfaccia non lo crede gia' finito.
+        INDEX_STATUS["running"] = True
+        threading.Thread(target=refresh_then_precache, daemon=True).start()
     return jsonify({"ok": True})
 
 
@@ -674,7 +784,15 @@ def api_immich_albums_debug():
 
 @app.route("/api/thumb")
 def api_thumb():
-    abs_source = safe_rel_path(request.args.get("path", ""))
+    rel = normalize_rel(request.args.get("path", ""))
+    if ":" in rel:
+        abort(400, "Percorso non valido")
+    # Miniatura gia' pronta: si serve dal disco locale senza interrogare il
+    # NAS. Se la foto originale cambia, ci pensa il controllo in sottofondo.
+    cached = CACHE_ROOT / (rel + ".thumb.jpg")
+    if rel and cached.is_file() and cached.stat().st_size > 0:
+        return send_file(cached, mimetype="image/jpeg")
+    abs_source = safe_rel_path(rel)
     if not abs_source.is_file():
         abort(404)
     thumb_path = ensure_thumbnail(abs_source)
@@ -720,7 +838,7 @@ def api_folder_rename():
 
     new_rel = os.path.relpath(new_abs, NAS_ROOT).replace("\\", "/")
     move_cache_dir(rel, new_rel)
-    db_rename_subtree(rel, new_rel)
+    record_tree_change(db_rename_subtree, rel, new_rel)
     return jsonify({"path": new_rel, "name": new_name})
 
 
@@ -758,7 +876,7 @@ def api_folder_move():
 
     new_rel = os.path.relpath(new_abs, NAS_ROOT).replace("\\", "/")
     move_cache_dir(rel, new_rel)
-    db_rename_subtree(rel, new_rel)
+    record_tree_change(db_rename_subtree, rel, new_rel)
     return jsonify({"path": new_rel})
 
 
@@ -814,7 +932,7 @@ def api_folder_delete():
     except OSError as exc:
         return error_response(f"Impossibile eliminare: {exc}", 500)
 
-    db_delete_subtree(rel)
+    record_tree_change(db_delete_subtree, rel)
 
     cache_dir = CACHE_ROOT / rel
     if cache_dir.is_dir():
@@ -881,35 +999,10 @@ def main():
     if not NAS_ROOT.is_dir():
         print(f"ATTENZIONE: non trovo la cartella del NAS: {NAS_ROOT}")
 
-    if not DB_PATH.exists() and NAS_ROOT.is_dir():
-        # Primissimo avvio in assoluto: anche qui NON blocchiamo piu'.
-        # Prima il server partiva solo DOPO che tutta questa scansione del
-        # NAS finiva: su una libreria grande, con un NAS lento in rete,
-        # significava ore in cui il browser non aveva nemmeno un server
-        # ad aspettarlo dall'altra parte (sembrava tutto bloccato/rotto,
-        # non era ne' l'uno ne' l'altro). Il server parte subito, e la
-        # sidebar mostra "Indicizzo..." finche' questa scansione in
-        # sottofondo non e' finita (vedi INDEX_STATUS).
-        print("Prima apertura: indicizzo le cartelle del NAS in sottofondo...")
-
-        def first_index_then_precache():
-            rebuild_index()
-            precache_thumbnails_async()
-
-        threading.Thread(target=first_index_then_precache, daemon=True).start()
-    elif NAS_ROOT.is_dir():
-        # Avvii successivi: l'indice di prima esiste gia', quindi il
-        # browser puo' aprirsi subito con quello. In background lo
-        # ricontrolliamo comunque contro il NAS, cosi' le cartelle
-        # aggiunte da fuori (es. l'altra app che estrae gli zip di
-        # Google Foto) compaiono da sole senza dover premere "Aggiorna" -
-        # e solo DOPO che il ricontrollo e' finito parte anche il
-        # precaricamento delle miniature, cosi' include anche le foto
-        # appena trovate.
-        def refresh_then_precache():
-            rebuild_index()
-            precache_thumbnails_worker()
-
+    # Il server parte subito con l'indice che c'e'; il NAS viene riletto in
+    # sottofondo e poi si creano le sole miniature mancanti.
+    if NAS_ROOT.is_dir():
+        INDEX_STATUS["running"] = True
         threading.Thread(target=refresh_then_precache, daemon=True).start()
 
     # In background: se Immich non e' configurato, e' lento o non e'

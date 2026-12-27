@@ -13,22 +13,13 @@ ciascuna), a destra le miniature della cartella selezionata. Click su una
 miniatura per aprirla ingrandita, con frecce (o tasti freccia della
 tastiera) per scorrere le foto successive/precedenti.
 
-## Precaricamento delle miniature in background
+## Creazione delle miniature in background
 
-Appena l'app si avvia (e dopo ogni "↻ Aggiorna"), parte da sola in
-sottofondo una scansione che genera le miniature mancanti di **tutta**
-la libreria, non solo della cartella che stai guardando — così quando
-apri davvero una cartella, nella maggior parte dei casi le miniature
-sono già pronte invece di doverle generare lì per lì. Va a un ritmo
-moderato (4 foto alla volta) apposta per non intasare il NAS mentre magari
-stai già navigando.
-
-Mentre è in corso vedi una riga tipo "Precaricamento miniature:
-120/850" sotto "Mostra cartelle nascoste"; sparisce da sola quando ha
-finito. Su una libreria grande la primissima volta può richiedere
-diversi minuti in background (l'app resta comunque usabile nel
-frattempo), le volte successive è molto più veloce perché deve
-occuparsi solo delle foto nuove.
+All'avvio (e dopo "↻ Aggiorna") l'app legge il NAS in sottofondo e crea
+**solo le miniature che mancano**, di tutta la libreria. Il conto in basso a
+sinistra ("Creo le miniature mancanti: 12 di 40") riguarda quindi solo le
+foto nuove o modificate. Le miniature già pronte si aprono dal disco del PC,
+senza interrogare il NAS.
 
 ## Se una cartella è ancora lenta ad aprirsi
 
@@ -137,53 +128,37 @@ barra (vedi sopra) e riprova.
 
 ## Velocità: l'indice locale
 
-Invece di interrogare il NAS via rete ogni volta che apri una cartella
-(lento se il NAS è lento a rispondere), l'app tiene un piccolo indice
-locale (`index.db`, dentro `%LOCALAPPDATA%\PicasaFotoViewer`) con
-l'elenco di cartelle e foto. Aprire le cartelle è quindi istantaneo.
+L'app tiene un piccolo indice locale (`index.db`, dentro
+`%LOCALAPPDATA%\PicasaFotoViewer`) con l'elenco di cartelle e foto, quindi
+aprire le cartelle non richiede di interrogare il NAS.
 
-- La **prima volta** che avvii l'app, o dopo aver cancellato `index.db`,
-  viene creato leggendo tutto l'albero del NAS (può richiedere qualche
-  secondo in più, una volta sola) — qui l'app aspetta prima di aprire il
-  browser, perché non c'è ancora nulla da mostrare.
-- **Ogni avvio successivo** ricontrolla il NAS da solo, in background,
-  senza far aspettare l'apertura dell'app: se hai aggiunto cartelle o
-  foto da fuori (es. con l'altra app che scompatta gli zip di Google
-  Foto), compaiono da sole al riavvio, senza dover premere nulla. Su una
-  libreria molto grande questo ricontrollo in background può richiedere
-  qualche secondo: l'albero che vedi appena apri l'app potrebbe non
-  includere ancora le aggiunte freschissime, ma compaiono da sole entro
-  pochi secondi.
-- Il pulsante **↻ Aggiorna** in alto a sinistra fa lo stesso controllo
-  ma subito, senza dover chiudere e riaprire l'app.
-- Rinominare/spostare una cartella dall'app stessa aggiorna l'indice da
-  solo, senza bisogno di premere "Aggiorna".
+A ogni avvio, e con **↻ Aggiorna**, il NAS viene riletto in sottofondo: si
+continua a sfogliare con l'indice di prima e, alla fine, l'elenco si
+aggiorna da solo. Alla primissima apertura l'elenco è vuoto finché la
+lettura non è finita. Se il NAS non è raggiungibile, l'indice resta quello
+di prima.
+
+## Schermata
+
+A sinistra l'albero delle cartelle; la data scritta in fondo al nome (es.
+"03-04-2026" o "Giugno 2026") compare su una seconda riga, senza cambiare il
+nome sul NAS. A destra il titolo della cartella, le schede delle
+sottocartelle con la foto di copertina e le miniature. Il pulsante tondo in
+alto cambia fra tema chiaro e scuro.
 
 ## Rinominare, spostare, nascondere ed eliminare le cartelle
 
-Passando il mouse su una cartella nell'albero a sinistra compaiono
-quattro icone:
+Passando il mouse su una cartella dell'albero compare il pulsante **⋯**:
 
-- **✎ Rinomina** — chiede il nuovo nome e rinomina la cartella sul NAS.
-- **⇒ Sposta...** — apre una finestra con l'albero delle cartelle: scegli
-  la cartella di destinazione (o "Picasa - Foto (cartella principale)" per
-  portarla al livello più alto) e premi "Sposta qui".
-- **👁 Nascondi** — fa sparire la cartella dall'albero, ma **non tocca
-  nulla sul NAS**: è una scelta solo dell'app, reversibile in qualsiasi
-  momento. Per rivederla (e per farla ricomparire), spunta "Mostra
-  cartelle nascoste" in alto nella barra laterale: le cartelle nascoste
-  compaiono in corsivo, con l'icona che diventa "Mostra" per farle
-  tornare visibili normalmente.
-- **🗑 Elimina** — cancella per sempre la cartella e tutto il suo
-  contenuto **dal NAS**. Non è recuperabile: l'app chiede di riscrivere
-  esattamente il nome della cartella prima di abilitare il pulsante di
-  conferma, apposta per evitare click accidentali.
+- **Rinomina**: rinomina la cartella sul NAS.
+- **Sposta...**: scegli la cartella di destinazione e premi "Sposta qui".
+- **Nascondi**: la toglie dalla vista, **senza toccare il NAS**. Per
+  rivederla spunta "Mostra cartelle nascoste" in basso.
+- **Elimina...**: cancella per sempre la cartella e il suo contenuto **dal
+  NAS**, dopo aver riscritto il suo nome per conferma.
 
-Rinomina e sposta agiscono direttamente sul NAS (sono operazioni vere,
-non su una copia), quindi sono permanenti. L'app impedisce operazioni
-non valide (es. spostare una cartella dentro se stessa) e mostra un
-messaggio se qualcosa va storto (es. esiste già una cartella con quel
-nome nella destinazione).
+Se Windows risponde "Accesso negato", la cartella è in uso: chiudi i
+programmi e le finestre che la stanno usando e riprova.
 
 ## Badge "già su Immich"
 
@@ -221,7 +196,7 @@ non è configurato, è lento o non è raggiungibile, l'app continua a
 funzionare normalmente e non aspetta mai — semplicemente non compaiono
 badge.
 
-Sotto "Mostra cartelle nascoste" compare una riga di stato che dice
+In basso a sinistra compare una riga di stato che dice
 esattamente cosa succede: **"Immich: N album trovati"** (verde) se va
 tutto bene, oppure il motivo preciso se qualcosa non va (es. API key
 sbagliata, indirizzo non raggiungibile) — utile per capire subito cosa

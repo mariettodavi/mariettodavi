@@ -5,40 +5,60 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Picasa Foto Viewer</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "light";
+  </script>
 </head>
 <body>
   <div id="app">
     <aside id="sidebar">
       <div id="sidebar-header">
-        <span>{{ root_label }}</span>
-        <button id="refresh-btn" title="Aggiorna">
+        <span id="root-link">{{ root_label }}</span>
+        <button id="theme-btn" class="head-btn" title="Tema chiaro o scuro">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" /></svg>
+        </button>
+        <button id="refresh-btn" class="head-btn" title="Aggiorna">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
             <polyline points="21 3 21 9 15 9" />
           </svg>
         </button>
       </div>
-      <div id="version-tag">v{{ app_version }}</div>
-      <label id="show-hidden-toggle">
-        <input type="checkbox" id="show-hidden-checkbox">
-        Mostra cartelle nascoste
-      </label>
-      <div id="immich-status" class="hidden"></div>
-      <div id="index-status" class="hidden"></div>
-      <div id="precache-status" class="hidden"></div>
-      {% if not ffmpeg_available %}
-      <div id="ffmpeg-warning">
-        ffmpeg non trovato: le anteprime dei video non si vedranno
-        (i video restano comunque tra le foto e si possono aprire).
-      </div>
-      {% endif %}
       <div id="tree"></div>
+      <div id="sidebar-footer">
+        <div id="index-status" class="status hidden"></div>
+        <div id="precache-status" class="status hidden"></div>
+        {% if not ffmpeg_available %}
+        <div id="ffmpeg-warning" class="status">
+          ffmpeg non trovato: le anteprime dei video non si vedranno
+          (i video si possono comunque aprire).
+        </div>
+        {% endif %}
+        <div id="immich-status" class="hidden"></div>
+        <label id="show-hidden-toggle">
+          <input type="checkbox" id="show-hidden-checkbox">
+          Mostra cartelle nascoste
+        </label>
+        <div id="version-tag">versione {{ app_version }}</div>
+      </div>
     </aside>
     <main id="main">
-      <div id="breadcrumb">(cartella principale)</div>
+      <header id="folder-header">
+        <nav id="breadcrumb"></nav>
+        <h1 id="folder-title"></h1>
+        <div id="folder-meta"></div>
+      </header>
+      <div id="cards"></div>
       <div id="grid"></div>
-      <div id="empty-msg" class="hidden">Nessuna foto in questa cartella.</div>
+      <div id="empty-msg" class="hidden">Questa cartella è vuota.</div>
     </main>
+  </div>
+
+  <div id="folder-menu" class="hidden">
+    <button data-action="rename">Rinomina</button>
+    <button data-action="move">Sposta...</button>
+    <button data-action="hide">Nascondi</button>
+    <button data-action="delete" class="danger">Elimina...</button>
   </div>
 
   <div id="lightbox" class="hidden">
@@ -85,6 +105,7 @@
     </div>
   </div>
 
+  <script>window.ROOT_LABEL = {{ root_label|tojson }};</script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 const state = {
   currentPath: "",
+  loadSeq: 0,
   photos: [],
   lightboxIndex: -1,
   showHidden: false,
@@ -7,16 +8,8 @@ const state = {
 
 const ICON_CHEVRON =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18" /></svg>';
-const ICON_RENAME =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>';
-const ICON_MOVE =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h16" /><path d="m13 6 6 6-6 6" /></svg>';
-const ICON_EYE =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" /><circle cx="12" cy="12" r="3" /></svg>';
-const ICON_EYE_OFF =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" /></svg>';
-const ICON_TRASH =
-  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" /></svg>';
+const ICON_FOLDER =
+  '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg>';
 const ICON_IMMICH_BADGE =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="16 9 10.5 15 8 12.5" /></svg>';
 const ICON_PLAY =
@@ -25,6 +18,10 @@ const ICON_PLAY =
 const treeEl = document.getElementById("tree");
 const gridEl = document.getElementById("grid");
 const breadcrumbEl = document.getElementById("breadcrumb");
+const titleEl = document.getElementById("folder-title");
+const metaEl = document.getElementById("folder-meta");
+const cardsEl = document.getElementById("cards");
+const mainEl = document.getElementById("main");
 const emptyMsgEl = document.getElementById("empty-msg");
 const refreshBtn = document.getElementById("refresh-btn");
 
@@ -49,7 +46,7 @@ document.addEventListener("keydown", (e) => {
 const showHiddenCheckbox = document.getElementById("show-hidden-checkbox");
 showHiddenCheckbox.addEventListener("change", () => {
   state.showHidden = showHiddenCheckbox.checked;
-  loadTreeRoot();
+  reloadAll();
 });
 
 const immichStatusEl = document.getElementById("immich-status");
@@ -88,7 +85,7 @@ async function pollPrecacheStatus() {
     const status = await fetchJSON("/api/precache/status");
     if (status.running && status.total > 0) {
       precacheStatusEl.classList.remove("hidden");
-      precacheStatusEl.textContent = `Precaricamento miniature: ${status.done}/${status.total}`;
+      precacheStatusEl.textContent = `Creo le miniature mancanti: ${status.done} di ${status.total}`;
     } else {
       precacheStatusEl.classList.add("hidden");
     }
@@ -105,19 +102,17 @@ let wasIndexing = false;
 async function pollIndexStatus() {
   try {
     const status = await fetchJSON("/api/index/status");
+    refreshBtn.classList.toggle("spinning", status.running);
     if (status.running) {
       wasIndexing = true;
       indexStatusEl.classList.remove("hidden");
-      indexStatusEl.textContent =
-        "Indicizzo cartelle e foto dal NAS (prima apertura, puo' richiedere qualche minuto)...";
+      indexStatusEl.textContent = "Leggo il NAS in sottofondo, puoi continuare a sfogliare.";
     } else {
       indexStatusEl.classList.add("hidden");
       if (wasIndexing) {
-        // L'indicizzazione e' appena finita: l'albero mostrato finora
-        // poteva essere vuoto perche' l'indice non c'era ancora pronto.
         wasIndexing = false;
-        loadTreeRoot();
-        loadPhotos(state.currentPath, true);
+        loadImmichStatus();
+        await reloadAll();
       }
     }
   } catch (err) {
@@ -125,27 +120,13 @@ async function pollIndexStatus() {
   }
 }
 setInterval(pollIndexStatus, 2000);
-pollIndexStatus();
 
 refreshBtn.addEventListener("click", async () => {
-  refreshBtn.disabled = true;
-  refreshBtn.title = "Aggiornamento in corso...";
   try {
     await postJSON("/api/reindex", {});
-    await loadTreeRoot();
-    await loadPhotos(state.currentPath, true);
-    loadImmichStatus();
-    // L'aggiornamento di Immich gira in background sul server: dopo
-    // qualche secondo ricontrolliamo lo stato e i badge.
-    setTimeout(() => {
-      loadImmichStatus();
-      loadTreeRoot();
-    }, 3000);
+    await pollIndexStatus();
   } catch (err) {
     alert(`Aggiornamento non riuscito: ${err.message}`);
-  } finally {
-    refreshBtn.disabled = false;
-    refreshBtn.title = "Aggiorna";
   }
 });
 
@@ -171,181 +152,312 @@ async function postJSON(url, body) {
   return data;
 }
 
+// ---- nomi delle cartelle ----
+
+const MONTHS = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
+  "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+
+// Separa la data dal resto del nome, solo per mostrarla meglio: sul NAS il
+// nome non cambia. "Pic nic 03-04-2026" -> "Pic nic" + "3 aprile 2026".
+function splitName(name) {
+  const copy = (name.match(/\s*\(\d+\)$/) || [""])[0];
+  const base = name.slice(0, name.length - copy.length);
+  const patterns = [
+    [/(\d{1,2})[-._ ](\d{1,2})[-._ ]((?:19|20)\d\d)$/, (m) =>
+      +m[1] >= 1 && +m[1] <= 31 && MONTHS[+m[2] - 1] ? `${+m[1]} ${MONTHS[+m[2] - 1]} ${m[3]}` : null],
+    [new RegExp(`(${MONTHS.join("|")})\\s+((?:19|20)\\d\\d)$`, "i"), (m) => `${m[1].toLowerCase()} ${m[2]}`],
+    [/\b((?:19|20)\d\d)$/, (m) => m[1]],
+  ];
+  for (const [regex, format] of patterns) {
+    const match = base.match(regex);
+    if (!match) continue;
+    const date = format(match);
+    const title = base.slice(0, match.index).replace(/[\s\-_,]+$/, "");
+    if (date && title) return { title: title + copy, date };
+  }
+  return { title: name, date: "" };
+}
+
+function plural(n, one, many) {
+  return `${n.toLocaleString("it-IT")} ${n === 1 ? one : many}`;
+}
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function immichBadge() {
+  const badge = element("span", "immich-badge");
+  badge.title = "Già caricata su Immich";
+  badge.innerHTML = ICON_IMMICH_BADGE;
+  return badge;
+}
+
+// ---- menu "..." di una cartella ----
+
+const menuEl = document.getElementById("folder-menu");
+let menuFolder = null;
+
+function openMenu(folder, button) {
+  menuFolder = folder;
+  menuEl.querySelector('[data-action="hide"]').textContent = folder.hidden ? "Mostra" : "Nascondi";
+  menuEl.classList.remove("hidden");
+  const box = button.getBoundingClientRect();
+  menuEl.style.left = `${box.left}px`;
+  menuEl.style.top = `${Math.min(box.bottom + 4, window.innerHeight - menuEl.offsetHeight - 8)}px`;
+}
+
+menuEl.addEventListener("click", (e) => {
+  const action = e.target.dataset.action;
+  if (!action) return;
+  menuEl.classList.add("hidden");
+  if (action === "rename") renameFolder(menuFolder);
+  if (action === "move") openMoveModal(menuFolder);
+  if (action === "hide") toggleHideFolder(menuFolder);
+  if (action === "delete") openDeleteModal(menuFolder);
+});
+document.addEventListener("click", (e) => {
+  if (!menuEl.contains(e.target)) menuEl.classList.add("hidden");
+});
+treeEl.addEventListener("scroll", () => menuEl.classList.add("hidden"));
+
 // ---- albero cartelle ----
 
-function makeFolderNode(folder, container, options) {
-  options = options || {};
-  const showActions = options.showActions !== false;
-  const onSelect = options.onSelect || ((f) => loadPhotos(f.path));
-  const rootEl = options.rootEl || container;
+// Cartelle aperte: cosi' ricaricare l'albero non richiude tutto.
+const expandedPaths = new Set();
+// Nodi dell'albero principale, per percorso.
+let treeNodes = new Map();
 
-  const node = document.createElement("div");
-  node.className = "tree-node";
+async function makeFolderNode(folder, container, options) {
+  const isMain = !options.onSelect;
+  const node = element("div", "tree-node");
+  const row = element("div", "tree-row");
 
-  const row = document.createElement("div");
-  row.className = "tree-row";
-
-  const toggle = document.createElement("span");
-  toggle.className = "toggle";
+  const toggle = element("span", "toggle");
   if (folder.hasChildren) toggle.innerHTML = ICON_CHEVRON;
   row.appendChild(toggle);
 
-  const label = document.createElement("span");
-  label.className = "folder-label";
+  const { title, date } = splitName(folder.name);
+  const label = element("span", "folder-label");
+  label.title = folder.name;
   if (folder.hidden) label.classList.add("is-hidden-folder");
-
-  const labelText = document.createElement("span");
-  labelText.className = "folder-label-text";
-  labelText.textContent = folder.name;
-  labelText.title = folder.name;
-  label.appendChild(labelText);
-
-  if (folder.inImmich) {
-    const badge = document.createElement("span");
-    badge.className = "immich-badge";
-    badge.title = "Già caricata su Immich";
-    badge.innerHTML = ICON_IMMICH_BADGE;
-    label.appendChild(badge);
-  }
-
-  if (folder.photoCount > 0) {
-    const count = document.createElement("span");
-    count.className = "photo-count";
-    count.textContent = folder.photoCount;
-    count.title = `${folder.photoCount} foto in questa cartella`;
-    label.appendChild(count);
-  }
-
+  label.appendChild(element("span", "folder-name", title));
+  if (date) label.appendChild(element("span", "folder-date", date));
   row.appendChild(label);
 
-  if (showActions) {
-    const actions = document.createElement("span");
-    actions.className = "folder-actions";
-
-    const renameBtn = document.createElement("button");
-    renameBtn.className = "icon-btn";
-    renameBtn.title = "Rinomina";
-    renameBtn.innerHTML = ICON_RENAME;
-    renameBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      renameFolder(folder);
-    });
-    actions.appendChild(renameBtn);
-
-    const moveBtn = document.createElement("button");
-    moveBtn.className = "icon-btn";
-    moveBtn.title = "Sposta...";
-    moveBtn.innerHTML = ICON_MOVE;
-    moveBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openMoveModal(folder);
-    });
-    actions.appendChild(moveBtn);
-
-    const hideBtn = document.createElement("button");
-    hideBtn.className = "icon-btn";
-    hideBtn.title = folder.hidden ? "Mostra" : "Nascondi";
-    hideBtn.innerHTML = folder.hidden ? ICON_EYE : ICON_EYE_OFF;
-    hideBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleHideFolder(folder);
-    });
-    actions.appendChild(hideBtn);
-
-    const deleteBtn = document.createElement("button");
-    deleteBtn.className = "icon-btn icon-btn-danger";
-    deleteBtn.title = "Elimina";
-    deleteBtn.innerHTML = ICON_TRASH;
-    deleteBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openDeleteModal(folder);
-    });
-    actions.appendChild(deleteBtn);
-
-    row.appendChild(actions);
+  if (folder.inImmich) row.appendChild(immichBadge());
+  if (folder.photoCount > 0) {
+    const count = element("span", "photo-count", folder.photoCount);
+    count.title = `${folder.photoCount} foto in questa cartella`;
+    row.appendChild(count);
   }
 
+  if (isMain) {
+    const more = element("button", "more-btn", "⋯");
+    more.title = "Rinomina, sposta, nascondi, elimina";
+    more.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openMenu(folder, more);
+    });
+    row.appendChild(more);
+  }
   node.appendChild(row);
 
-  const childrenEl = document.createElement("div");
-  childrenEl.className = "tree-children hidden";
+  const childrenEl = element("div", "tree-children hidden");
   node.appendChild(childrenEl);
+  container.appendChild(node);
 
-  let expanded = false;
-  let loaded = false;
+  let loading = null;
 
   async function expand() {
-    if (!loaded) {
-      const children = await fetchTree(folder.path);
-      children.forEach((child) => makeFolderNode(child, childrenEl, options));
-      loaded = true;
-    }
-    expanded = true;
+    if (!folder.hasChildren) return;
+    if (isMain) expandedPaths.add(folder.path);
     childrenEl.classList.remove("hidden");
     toggle.classList.add("expanded");
+    if (!loading) {
+      loading = fetchTree(folder.path).then((children) =>
+        Promise.all(children.map((child) => makeFolderNode(child, childrenEl, options))));
+    }
+    await loading;
   }
 
   function collapse() {
-    expanded = false;
+    expandedPaths.delete(folder.path);
     childrenEl.classList.add("hidden");
     toggle.classList.remove("expanded");
   }
 
   toggle.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (!folder.hasChildren) return;
-    if (expanded) collapse(); else expand();
+    if (childrenEl.classList.contains("hidden")) expand(); else collapse();
   });
 
-  label.addEventListener("click", () => {
-    rootEl.querySelectorAll(".folder-label.selected").forEach((el) => el.classList.remove("selected"));
-    label.classList.add("selected");
-    onSelect(folder, label);
-    if (folder.hasChildren && !expanded) expand();
+  row.addEventListener("click", () => {
+    if (isMain) {
+      openFolder(folder.path);
+    } else {
+      options.rootEl.querySelectorAll(".tree-row.selected").forEach((el) => el.classList.remove("selected"));
+      row.classList.add("selected");
+      options.onSelect(folder);
+    }
+    expand();
   });
 
-  container.appendChild(node);
-  return node;
+  if (isMain) {
+    treeNodes.set(folder.path, { row, expand });
+    if (folder.path === state.currentPath) row.classList.add("selected");
+    if (expandedPaths.has(folder.path)) await expand();
+  }
 }
 
 async function loadTreeRoot() {
-  treeEl.innerHTML = "";
+  const scroll = treeEl.scrollTop;
   const roots = await fetchTree("");
-  const options = { rootEl: treeEl };
-  roots.forEach((folder) => makeFolderNode(folder, treeEl, options));
+  treeEl.innerHTML = "";
+  treeNodes = new Map();
+  await Promise.all(roots.map((folder) => makeFolderNode(folder, treeEl, {})));
+  treeEl.scrollTop = scroll;
 }
 
-async function loadPhotos(path, silent) {
+// Apre nell'albero le cartelle che portano a quella mostrata.
+async function revealInTree(path) {
+  const parts = path ? path.split("/") : [];
+  for (let i = 1; i < parts.length; i++) {
+    const node = treeNodes.get(parts.slice(0, i).join("/"));
+    if (node) await node.expand();
+  }
+  treeEl.querySelectorAll(".tree-row.selected").forEach((el) => el.classList.remove("selected"));
+  const current = treeNodes.get(path);
+  if (current) {
+    current.row.classList.add("selected");
+    current.row.scrollIntoView({ block: "nearest" });
+    await current.expand();
+  }
+}
+
+// ---- contenuto di una cartella ----
+
+async function openFolder(path) {
+  mainEl.scrollTop = 0;
+  gridEl.innerHTML = "";
+  cardsEl.innerHTML = "";
+  emptyMsgEl.classList.add("hidden");
+  const loading = loadFolder(path);
+  revealInTree(path);
+  await loading;
+}
+
+async function loadFolder(path) {
   state.currentPath = path;
-  breadcrumbEl.textContent = path ? path.split("/").join(" / ") : "(cartella principale)";
-  if (!silent) gridEl.innerHTML = "";
-  const photos = await fetchJSON(`/api/photos?path=${encodeURIComponent(path)}`);
+  const seq = ++state.loadSeq;
+  const parts = path ? path.split("/") : [];
+  renderBreadcrumb(parts);
+  titleEl.textContent = parts.length ? splitName(parts[parts.length - 1]).title : "Tutte le cartelle";
+
+  const hidden = state.showHidden ? "&showHidden=1" : "";
+  const [photos, folders, siblings] = await Promise.all([
+    fetchJSON(`/api/photos?path=${encodeURIComponent(path)}`),
+    fetchJSON(`/api/tree?path=${encodeURIComponent(path)}&covers=1${hidden}`),
+    path ? fetchJSON(`/api/tree?path=${encodeURIComponent(parts.slice(0, -1).join("/"))}&showHidden=1`) : [],
+  ]);
+  if (seq !== state.loadSeq) return; // nel frattempo e' stata scelta un'altra cartella
+
   state.photos = photos;
+  renderMeta(parts, photos, folders, siblings.find((f) => f.path === path));
+  renderCards(folders);
   renderGrid(photos);
+  emptyMsgEl.classList.toggle("hidden", photos.length > 0 || folders.length > 0);
+}
+
+function renderBreadcrumb(parts) {
+  breadcrumbEl.innerHTML = "";
+  if (!parts.length) return;
+  const crumbs = [[window.ROOT_LABEL, ""]];
+  parts.slice(0, -1).forEach((part, i) => crumbs.push([part, parts.slice(0, i + 1).join("/")]));
+  crumbs.forEach(([text, path]) => {
+    const link = element("a", "", text);
+    link.addEventListener("click", () => openFolder(path));
+    breadcrumbEl.append(link, element("span", "", "›"));
+  });
+}
+
+function renderMeta(parts, photos, folders, info) {
+  metaEl.innerHTML = "";
+  const date = parts.length ? splitName(parts[parts.length - 1]).date : "";
+  if (date) metaEl.appendChild(element("span", "", date));
+  if (folders.length) metaEl.appendChild(element("span", "", plural(folders.length, "cartella", "cartelle")));
+  if (photos.length) metaEl.appendChild(element("span", "", plural(photos.length, "foto", "foto")));
+  if (info && info.inImmich) {
+    const immich = element("span", "in-immich");
+    immich.append(immichBadge(), "Su Immich");
+    metaEl.appendChild(immich);
+  }
+}
+
+function thumbUrl(path) {
+  return `/api/thumb?path=${encodeURIComponent(path)}`;
+}
+
+function renderCards(folders) {
+  cardsEl.innerHTML = "";
+  folders.forEach((folder) => {
+    const { title, date } = splitName(folder.name);
+    const card = element("button", "card");
+    card.title = folder.name;
+    if (folder.hidden) card.classList.add("is-hidden-folder");
+
+    const cover = element("div", "card-cover");
+    if (folder.cover) {
+      const img = element("img");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = thumbUrl(folder.cover);
+      img.addEventListener("error", () => { cover.innerHTML = ICON_FOLDER; });
+      cover.appendChild(img);
+    } else {
+      cover.innerHTML = ICON_FOLDER;
+    }
+    card.appendChild(cover);
+    card.appendChild(element("div", "card-title", title));
+
+    const meta = element("div", "card-meta");
+    const details = [date, plural(folder.totalCount, "foto", "foto")].filter(Boolean).join(" · ");
+    meta.appendChild(element("span", "", details));
+    if (folder.inImmich) meta.appendChild(immichBadge());
+    card.appendChild(meta);
+
+    card.addEventListener("click", () => openFolder(folder.path));
+    cardsEl.appendChild(card);
+  });
 }
 
 function renderGrid(photos) {
   gridEl.innerHTML = "";
-  emptyMsgEl.classList.toggle("hidden", photos.length > 0);
   photos.forEach((photo, index) => {
-    const cell = document.createElement("button");
-    cell.className = "thumb";
+    const cell = element("button", "thumb");
     cell.title = photo.name;
-    const img = document.createElement("img");
+    const img = element("img");
     img.loading = "lazy";
-    img.src = `/api/thumb?path=${encodeURIComponent(photo.path)}`;
+    img.decoding = "async";
+    img.src = thumbUrl(photo.path);
     img.alt = photo.name;
     cell.appendChild(img);
     if (photo.isVideo) {
-      cell.classList.add("thumb-video");
-      const playBadge = document.createElement("span");
-      playBadge.className = "play-badge";
+      const playBadge = element("span", "play-badge");
       playBadge.innerHTML = ICON_PLAY;
       cell.appendChild(playBadge);
     }
     cell.addEventListener("click", () => openLightbox(index));
     gridEl.appendChild(cell);
   });
+}
+
+async function reloadAll() {
+  await loadTreeRoot();
+  await loadFolder(state.currentPath);
 }
 
 // ---- lightbox ----
@@ -369,10 +481,14 @@ function moveLightbox(delta) {
   showLightboxImage();
 }
 
+function fullUrl(path) {
+  return `/api/full?path=${encodeURIComponent(path)}`;
+}
+
 function showLightboxImage() {
   const photo = state.photos[state.lightboxIndex];
   if (!photo) return;
-  const url = `/api/full?path=${encodeURIComponent(photo.path)}`;
+  const url = fullUrl(photo.path);
   if (photo.isVideo) {
     lbImg.classList.add("hidden");
     lbImg.src = "";
@@ -387,20 +503,34 @@ function showLightboxImage() {
     lbVideo.pause();
     lbVideo.src = "";
     lbImg.classList.remove("hidden");
-    lbImg.src = url;
+    // La miniatura c'e' gia': si vede subito, mentre l'originale arriva
+    // dal NAS.
+    lbImg.src = thumbUrl(photo.path);
+    const full = new Image();
+    full.onload = () => {
+      if (state.photos[state.lightboxIndex] !== photo || lightboxEl.classList.contains("hidden")) return;
+      lbImg.src = url;
+      preloadNeighbours();
+    };
+    full.src = url;
   }
   lbCaption.textContent = `${photo.name} (${state.lightboxIndex + 1}/${state.photos.length})`;
+}
+
+function preloadNeighbours() {
+  [1, -1].forEach((delta) => {
+    const next = state.photos[(state.lightboxIndex + delta + state.photos.length) % state.photos.length];
+    if (next && !next.isVideo) new Image().src = fullUrl(next.path);
+  });
 }
 
 // ---- rinomina / sposta cartelle ----
 
 async function afterFolderChanged(oldPath, newPath) {
-  await loadTreeRoot();
-  if (state.currentPath === oldPath) {
-    await loadPhotos(newPath);
-  } else if (state.currentPath.startsWith(oldPath + "/")) {
-    await loadPhotos(newPath + state.currentPath.slice(oldPath.length));
-  }
+  const moved = (p) => (p === oldPath || p.startsWith(oldPath + "/") ? newPath + p.slice(oldPath.length) : p);
+  [...expandedPaths].forEach((p) => expandedPaths.add(moved(p)));
+  state.currentPath = moved(state.currentPath);
+  await reloadAll();
 }
 
 async function toggleHideFolder(folder) {
@@ -410,11 +540,10 @@ async function toggleHideFolder(folder) {
     });
     const wasCurrentOrParent =
       state.currentPath === folder.path || state.currentPath.startsWith(folder.path + "/");
-    await loadTreeRoot();
-    if (!folder.hidden && wasCurrentOrParent) {
-      // La cartella che stavi guardando e' appena stata nascosta.
-      await loadPhotos("");
-    }
+    // Se la cartella che stavi guardando e' appena stata nascosta, torna
+    // all'inizio.
+    if (!folder.hidden && wasCurrentOrParent) state.currentPath = "";
+    await reloadAll();
   } catch (err) {
     alert(err.message);
   }
@@ -463,10 +592,10 @@ deleteConfirmBtn.addEventListener("click", async () => {
     });
     const deletedPath = deleteTarget.path;
     closeDeleteModal();
-    await loadTreeRoot();
     if (state.currentPath === deletedPath || state.currentPath.startsWith(deletedPath + "/")) {
-      await loadPhotos("");
+      state.currentPath = "";
     }
+    await reloadAll();
   } catch (err) {
     deleteErrorEl.textContent = err.message;
     deleteErrorEl.classList.remove("hidden");
@@ -508,7 +637,6 @@ async function openMoveModal(folder) {
   const roots = await fetchJSON("/api/tree?path=");
   const options = {
     rootEl: moveTreeEl,
-    showActions: false,
     onSelect: (f) => {
       moveTreeRootEl.classList.remove("selected");
       moveState.destPath = f.path;
@@ -522,7 +650,7 @@ function closeMoveModal() {
 }
 
 moveTreeRootEl.addEventListener("click", () => {
-  moveTreeEl.querySelectorAll(".folder-label.selected").forEach((el) => el.classList.remove("selected"));
+  moveTreeEl.querySelectorAll(".tree-row.selected").forEach((el) => el.classList.remove("selected"));
   moveTreeRootEl.classList.add("selected");
   moveState.destPath = "";
 });
@@ -547,18 +675,20 @@ moveConfirmBtn.addEventListener("click", async () => {
   }
 });
 
-loadTreeRoot();
-loadPhotos("");
+document.getElementById("theme-btn").addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem("theme", theme);
+});
+document.getElementById("root-link").addEventListener("click", () => openFolder(""));
+
+reloadAll();
 loadImmichStatus();
 pollPrecacheStatus();
-// All'avvio, in background sul server ripartono sia il controllo di
-// Immich sia il ricontrollo del NAS (per le cartelle aggiunte da fuori):
-// ricarichiamo l'albero un paio di volte nei secondi successivi per
-// prendere i risultati senza dover premere "Aggiorna" a mano.
+pollIndexStatus();
+// Il controllo di Immich parte insieme all'app: dopo qualche secondo si
+// ricaricano stato e badge.
 setTimeout(() => {
   loadImmichStatus();
-  loadTreeRoot();
-}, 3000);
-setTimeout(() => {
-  loadTreeRoot();
-}, 8000);
+  reloadAll();
+}, 4000);
