@@ -88,24 +88,28 @@ def main():
     print("Anteprima gia' salvata:", "si" if cached.is_file() else "no")
 
     target = Path(tempfile.gettempdir()) / "diagnosi.jpg"
-    target.unlink(missing_ok=True)
-    start = time.time()
-    try:
-        run = subprocess.run(
-            [ffmpeg, "-nostdin", "-y", "-ss", "1", "-i", str(source), "-frames:v", "1",
-             "-update", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
-             str(target)],
-            capture_output=True,
-            timeout=180,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        print("Prova fallita:", exc)
-        return
-    print(f"Prova: esito {run.returncode}, {time.time() - start:.1f} secondi,",
-          "immagine creata" if target.is_file() else "NESSUNA immagine")
-    if run.returncode or not target.is_file():
-        lines = run.stderr.decode(errors="replace").strip().splitlines()
-        print("\n".join(lines[-12:]))
+    # Come fa il programma: prima dal secondo 1, poi dall'inizio (video brevi).
+    for seek in (["-ss", "1"], []):
+        target.unlink(missing_ok=True)
+        start = time.time()
+        try:
+            run = subprocess.run(
+                [ffmpeg, "-nostdin", "-y", *seek, "-i", str(source), "-frames:v", "1",
+                 "-update", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
+                 str(target)],
+                capture_output=True,
+                timeout=180,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            print("Prova fallita:", exc)
+            return
+        ok = run.returncode == 0 and target.is_file()
+        print(f"Prova {'dal secondo 1' if seek else 'dall inizio'}: esito {run.returncode},",
+              f"{time.time() - start:.1f} secondi,", "immagine creata" if ok else "NESSUNA immagine")
+        if ok:
+            return
+    lines = run.stderr.decode(errors="replace").strip().splitlines()
+    print("\n".join(lines[-12:]))
 
 
 if __name__ == "__main__":
