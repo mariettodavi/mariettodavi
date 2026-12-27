@@ -147,6 +147,18 @@ sottocartelle con la foto di copertina e le miniature. In alto, il pulsante
 con le due frecce chiude tutte le sottocartelle; quello tondo cambia fra tema
 chiaro e scuro.
 
+## Aggiungere foto da Immich o Google Foto
+
+1. Scarica l'album: finisce in Download come file `.zip`.
+2. Nel viewer premi **+ Aggiungi foto**.
+3. Scegli lo zip, scrivi il nome della cartella (è proposto quello dello zip,
+   senza data e ora aggiunte da Immich) e scegli dentro quale cartella
+   metterla (è proposta quella che stai guardando).
+4. Premi **Carica**. Al termine lo zip viene cancellato da Download e si apre
+   la cartella nuova. Se qualcosa va storto lo zip resta dov'è.
+
+**Nuova cartella** crea una cartella vuota dentro quella che stai guardando.
+
 ## Rinominare, spostare, nascondere ed eliminare le cartelle
 
 Passando il mouse su una cartella dell'albero compare il pulsante **⋯**:

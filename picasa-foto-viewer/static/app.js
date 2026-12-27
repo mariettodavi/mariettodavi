@@ -675,6 +675,156 @@ moveConfirmBtn.addEventListener("click", async () => {
   }
 });
 
+// ---- nuova cartella ----
+
+document.getElementById("new-folder-btn").addEventListener("click", async () => {
+  const where = state.currentPath || window.ROOT_LABEL;
+  const name = window.prompt(`Nome della nuova cartella dentro "${where}":`);
+  if (!name || !name.trim()) return;
+  try {
+    const data = await postJSON("/api/folder/create", { path: state.currentPath, name });
+    await loadTreeRoot();
+    await openFolder(data.path);
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+// ---- aggiungi foto da uno zip ----
+
+const importModalEl = document.getElementById("import-modal");
+const zipListEl = document.getElementById("zip-list");
+const importNameEl = document.getElementById("import-name");
+const importDestEl = document.getElementById("import-dest");
+const importRootEl = document.getElementById("import-root");
+const importTreeEl = document.getElementById("import-tree");
+const importProgressEl = document.getElementById("import-progress");
+const importErrorEl = document.getElementById("import-error");
+const importConfirmBtn = document.getElementById("import-confirm");
+const importCancelBtn = document.getElementById("import-cancel");
+
+const importState = { file: "", destPath: "", busy: false };
+
+function setImportDest(path) {
+  importState.destPath = path;
+  importDestEl.textContent = path ? path.split("/").join(" / ") : window.ROOT_LABEL;
+  importRootEl.classList.toggle("selected", !path);
+}
+
+function updateImportButton() {
+  importConfirmBtn.disabled = importState.busy || !importState.file || !importNameEl.value.trim();
+}
+
+function showImportError(message) {
+  importErrorEl.textContent = message;
+  importErrorEl.classList.remove("hidden");
+}
+
+function selectZip(zip, item) {
+  if (importState.busy) return;
+  importState.file = zip.file;
+  importErrorEl.classList.add("hidden");
+  importNameEl.value = zip.suggestedName;
+  zipListEl.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+  item.classList.add("selected");
+  updateImportButton();
+}
+
+async function openImportModal() {
+  // Se sta ancora copiando si riapre com'era.
+  if (importState.busy) {
+    importModalEl.classList.remove("hidden");
+    return;
+  }
+  importState.file = "";
+  importNameEl.value = "";
+  importErrorEl.classList.add("hidden");
+  importProgressEl.classList.add("hidden");
+  zipListEl.innerHTML = "";
+  importTreeEl.innerHTML = "";
+  setImportDest(state.currentPath);
+  updateImportButton();
+  importModalEl.classList.remove("hidden");
+
+  const [zips, roots] = await Promise.all([fetchJSON("/api/import/zips"), fetchTree("")]);
+  if (!zips.length) {
+    zipListEl.appendChild(element("div", "zip-empty",
+      "Non ci sono file .zip in Download. Scarica prima l'album da Immich o da Google Foto."));
+  }
+  zips.forEach((zip) => {
+    const item = element("button", "zip-item");
+    const when = new Date(zip.modified * 1000).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
+    const size = (zip.size / 1048576).toLocaleString("it-IT", { maximumFractionDigits: 1 });
+    item.appendChild(element("span", "", zip.file));
+    item.appendChild(element("small", "", `${when} · ${size} MB`));
+    item.addEventListener("click", () => selectZip(zip, item));
+    zipListEl.appendChild(item);
+  });
+  const options = {
+    rootEl: importTreeEl,
+    onSelect: (folder) => {
+      if (!importState.busy) setImportDest(folder.path);
+    },
+  };
+  roots.forEach((folder) => makeFolderNode(folder, importTreeEl, options));
+}
+
+async function watchImport() {
+  try {
+    const status = await fetchJSON("/api/import/status");
+    if (status.running) {
+      importProgressEl.textContent = `Copio sul NAS: ${status.done} di ${status.total} file`;
+      setTimeout(watchImport, 500);
+      return;
+    }
+    importState.busy = false;
+    importCancelBtn.textContent = "Annulla";
+    importProgressEl.classList.add("hidden");
+    if (status.error) {
+      showImportError(status.error);
+      updateImportButton();
+      return;
+    }
+    importModalEl.classList.add("hidden");
+    await loadTreeRoot();
+    await openFolder(status.path);
+    if (status.warning) alert(status.warning);
+  } catch (err) {
+    setTimeout(watchImport, 2000);
+  }
+}
+
+importConfirmBtn.addEventListener("click", async () => {
+  importErrorEl.classList.add("hidden");
+  importState.busy = true;
+  updateImportButton();
+  try {
+    await postJSON("/api/import/start", {
+      file: importState.file,
+      destPath: importState.destPath,
+      name: importNameEl.value,
+    });
+  } catch (err) {
+    importState.busy = false;
+    updateImportButton();
+    showImportError(err.message);
+    return;
+  }
+  importCancelBtn.textContent = "Chiudi";
+  importProgressEl.textContent = "Copio sul NAS...";
+  importProgressEl.classList.remove("hidden");
+  watchImport();
+});
+
+importNameEl.addEventListener("input", updateImportButton);
+importRootEl.addEventListener("click", () => {
+  if (importState.busy) return;
+  importTreeEl.querySelectorAll(".tree-row.selected").forEach((el) => el.classList.remove("selected"));
+  setImportDest("");
+});
+importCancelBtn.addEventListener("click", () => importModalEl.classList.add("hidden"));
+document.getElementById("add-photos-btn").addEventListener("click", openImportModal);
+
 document.getElementById("collapse-btn").addEventListener("click", () => {
   expandedPaths.clear();
   treeEl.querySelectorAll(".tree-children").forEach((el) => el.classList.add("hidden"));

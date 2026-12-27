@@ -13,6 +13,7 @@ cache su disco locale (thumb_cache/), mai sul NAS.
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -22,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -47,7 +49,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.1"
+APP_VERSION = "3.2"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -939,6 +941,137 @@ def api_folder_delete():
         shutil.rmtree(cache_dir, ignore_errors=True)
 
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Nuove foto: cartelle nuove e zip scaricati da Immich o Google Foto
+# ---------------------------------------------------------------------------
+
+DOWNLOADS_DIR = Path.home() / "Downloads"
+# Immich aggiunge data e ora al nome dello zip che fa scaricare, es.
+# "Saggio Emma 20-12-2026-20261227_195207.zip": non va nel nome proposto.
+IMMICH_ZIP_SUFFIX = re.compile(r"-\d{8}_\d{6}(\+\d+)?$")
+IMPORT_STATUS = {"running": False, "done": 0, "total": 0, "error": None, "warning": None, "path": None}
+IMPORT_LOCK = threading.Lock()
+
+
+def new_folder_target(parent_rel, name):
+    """Controlla nome e posizione di una cartella nuova.
+
+    Ritorna (percorso_assoluto, percorso_relativo, errore).
+    """
+    # Windows toglie da solo punti e spazi in fondo ai nomi.
+    name = (name or "").strip().rstrip(". ")
+    if not name or any(ch in name for ch in INVALID_FOLDER_CHARS):
+        return None, None, "Il nome non può essere vuoto o contenere: " + INVALID_FOLDER_CHARS
+    parent_rel = normalize_rel(parent_rel)
+    parent_abs = safe_rel_path(parent_rel)
+    if not parent_abs.is_dir():
+        return None, None, "Cartella di destinazione non trovata"
+    target = parent_abs / name
+    if target.exists():
+        return None, None, f'"{name}" esiste già qui: scegli un altro nome'
+    return target, f"{parent_rel}/{name}" if parent_rel else name, None
+
+
+def db_add_folder(rel, abs_dir):
+    """Aggiunge all'indice una cartella appena creata, senza rileggere il NAS."""
+    folders, photos = [], []
+    for dirpath, _, filenames in os.walk(abs_dir):
+        inside = os.path.relpath(dirpath, abs_dir).replace("\\", "/")
+        path = rel if inside == "." else f"{rel}/{inside}"
+        parent, _, name = path.rpartition("/")
+        folders.append((path, parent, name))
+        photos.extend(
+            (f"{path}/{f}", path, f) for f in filenames if Path(f).suffix.lower() in MEDIA_EXTENSIONS
+        )
+    conn = get_db()
+    with conn:
+        conn.executemany("INSERT OR REPLACE INTO folders(path, parent, name) VALUES (?, ?, ?)", folders)
+        conn.executemany("INSERT OR REPLACE INTO photos(path, folder, name) VALUES (?, ?, ?)", photos)
+    conn.close()
+
+
+@app.route("/api/folder/create", methods=["POST"])
+def api_folder_create():
+    data = request.get_json(silent=True) or {}
+    target, rel, error = new_folder_target(data.get("path"), data.get("name"))
+    if error:
+        return error_response(error, 400)
+    try:
+        target.mkdir()
+    except OSError as exc:
+        return error_response(f"Impossibile creare la cartella: {exc}", 500)
+    record_tree_change(db_add_folder, rel, target)
+    return jsonify({"path": rel})
+
+
+@app.route("/api/import/zips")
+def api_import_zips():
+    zips = []
+    if DOWNLOADS_DIR.is_dir():
+        for path in DOWNLOADS_DIR.iterdir():
+            if path.suffix.lower() != ".zip" or not path.is_file():
+                continue
+            info = path.stat()
+            zips.append({
+                "file": path.name,
+                "size": info.st_size,
+                "modified": info.st_mtime,
+                "suggestedName": IMMICH_ZIP_SUFFIX.sub("", path.stem),
+            })
+    zips.sort(key=lambda z: z["modified"], reverse=True)
+    return jsonify(zips)
+
+
+def import_zip_worker(zip_path, target, rel):
+    created = False
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            members = [m for m in zf.infolist() if not m.is_dir()]
+            IMPORT_STATUS["total"] = len(members)
+            target.mkdir()
+            created = True
+            # extract() scarta da solo i percorsi che uscirebbero dalla
+            # cartella, e controlla l'integrita' di ogni file che copia.
+            for number, member in enumerate(members, 1):
+                zf.extract(member, target)
+                IMPORT_STATUS["done"] = number
+        record_tree_change(db_add_folder, rel, target)
+    except Exception as exc:  # zip rotto, NAS che cade, disco pieno...
+        # La cartella l'abbiamo creata noi adesso: si toglie, lo zip resta.
+        if created:
+            shutil.rmtree(target, ignore_errors=True)
+        IMPORT_STATUS.update(error=f"Caricamento non riuscito: {exc}", running=False)
+        return
+    try:
+        zip_path.unlink()
+    except OSError as exc:
+        IMPORT_STATUS["warning"] = f"Foto caricate, ma lo zip è rimasto in Download: {exc}"
+    IMPORT_STATUS.update(path=rel, running=False)
+
+
+@app.route("/api/import/start", methods=["POST"])
+def api_import_start():
+    data = request.get_json(silent=True) or {}
+    filename = data.get("file") or ""
+    zip_path = DOWNLOADS_DIR / filename
+    if Path(filename).name != filename or zip_path.suffix.lower() != ".zip" or not zip_path.is_file():
+        return error_response("File zip non trovato in Download", 404)
+    with IMPORT_LOCK:
+        if IMPORT_STATUS["running"]:
+            return error_response("C'è già un caricamento in corso", 409)
+        target, rel, error = new_folder_target(data.get("destPath"), data.get("name"))
+        if error:
+            return error_response(error, 400)
+        IMPORT_STATUS.update(running=True, done=0, total=0, error=None, warning=None, path=None)
+    threading.Thread(target=import_zip_worker, args=(zip_path, target, rel), daemon=True).start()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/import/status")
+def api_import_status():
+    return jsonify(IMPORT_STATUS)
 
 
 # ---------------------------------------------------------------------------

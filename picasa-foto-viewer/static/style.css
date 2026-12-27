@@ -220,6 +220,40 @@ svg { display: block; }
 #delete-confirm { background: var(--danger); color: #fff; }
 #delete-confirm:disabled { background: var(--surface-hover); color: var(--text-faint); cursor: not-allowed; }
 
+/* ---- aggiungi foto ---- */
+
+#folder-buttons { display: flex; gap: 8px; margin-top: 12px; }
+#folder-buttons button {
+  padding: 7px 15px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); cursor: pointer; font-size: 13px; font-weight: 600;
+}
+#folder-buttons button:hover { background: var(--surface-hover); }
+#folder-buttons button.primary, .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.modal-actions button:disabled { opacity: .45; cursor: default; }
+#import-modal {
+  position: fixed; inset: 0; z-index: 200; background: rgba(8, 9, 12, 0.55);
+  display: flex; align-items: center; justify-content: center;
+}
+#import-modal .modal-box { width: 540px; max-height: 92vh; }
+.field-label { font-size: 12.5px; color: var(--text-dim); margin: 10px 0 5px; }
+.field-label strong { color: var(--accent); }
+#zip-list { max-height: 150px; min-height: 52px; overflow-y: auto; flex-shrink: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.zip-item { display: block; width: 100%; text-align: left; border: none; background: none; cursor: pointer; padding: 7px 10px; }
+.zip-item:hover { background: var(--surface-hover); }
+.zip-item.selected { background: var(--accent-soft); color: var(--accent); }
+.zip-item span { display: block; overflow-wrap: anywhere; }
+.zip-item small { color: var(--text-faint); }
+.zip-empty { padding: 12px; color: var(--text-faint); font-size: 13px; }
+#import-name {
+  width: 100%; padding: 9px 12px; border-radius: var(--radius-sm); flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit;
+}
+.pick-root { padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; font-size: 13.5px; }
+.pick-root:hover { background: var(--surface-hover); }
+.pick-root.selected { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+#import-tree { overflow-y: auto; flex: 1; min-height: 90px; max-height: 220px; border-top: 1px solid var(--border); }
+#import-progress { margin-top: 10px; }
+
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }

@@ -50,6 +50,10 @@
         <nav id="breadcrumb"></nav>
         <h1 id="folder-title"></h1>
         <div id="folder-meta"></div>
+        <div id="folder-buttons">
+          <button id="add-photos-btn" class="primary">+ Aggiungi foto</button>
+          <button id="new-folder-btn">Nuova cartella</button>
+        </div>
       </header>
       <div id="cards"></div>
       <div id="grid"></div>
@@ -77,6 +81,25 @@
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
     </button>
     <div id="lb-caption"></div>
+  </div>
+
+  <div id="import-modal" class="hidden">
+    <div class="modal-box">
+      <h3>Aggiungi foto da uno zip</h3>
+      <div class="field-label">1. Scegli lo zip (da Download)</div>
+      <div id="zip-list"></div>
+      <label class="field-label" for="import-name">2. Nome della cartella</label>
+      <input type="text" id="import-name" autocomplete="off">
+      <div class="field-label">3. Dentro: <strong id="import-dest"></strong></div>
+      <div id="import-root" class="pick-root">{{ root_label }} (cartella principale)</div>
+      <div id="import-tree"></div>
+      <div id="import-progress" class="status hidden"></div>
+      <div id="import-error" class="modal-error hidden"></div>
+      <div class="modal-actions">
+        <button id="import-cancel">Annulla</button>
+        <button id="import-confirm" class="primary">Carica</button>
+      </div>
+    </div>
   </div>
 
   <div id="move-modal" class="hidden">
