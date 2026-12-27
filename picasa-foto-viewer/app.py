@@ -49,7 +49,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.3"
+APP_VERSION = "3.4"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -643,6 +643,24 @@ def thumbnail_is_current(thumb_path, source_mtime):
 PRECACHE_STATUS = {"running": False, "total": 0, "done": 0}
 PRECACHE_LOCK = threading.Lock()
 PRECACHE_WORKERS = 12  # librerie molto grandi impiegavano ore con solo 4
+# Mentre si sfoglia, la creazione in sottofondo si ferma: 12 letture dal NAS
+# insieme rallentavano proprio le cartelle che si stavano aprendo.
+PRECACHE_PAUSE = 5  # secondi senza usare il programma prima di riprendere
+LAST_BROWSE = 0.0
+
+
+@app.before_request
+def note_browsing():
+    global LAST_BROWSE
+    if request.path in ("/api/tree", "/api/photos", "/api/thumb", "/api/full"):
+        LAST_BROWSE = time.time()
+
+
+def wait_until_idle():
+    while time.time() - LAST_BROWSE < PRECACHE_PAUSE:
+        PRECACHE_STATUS["paused"] = True
+        time.sleep(0.5)
+    PRECACHE_STATUS["paused"] = False
 
 
 def precache_thumbnails_worker(mtimes):
@@ -656,6 +674,7 @@ def precache_thumbnails_worker(mtimes):
 
     def process(rel):
         try:
+            wait_until_idle()
             ensure_thumbnail((NAS_ROOT / rel).resolve())
         finally:
             with PRECACHE_LOCK:
@@ -720,7 +739,7 @@ def add_cache_headers(response):
 def index():
     return render_template(
         "index.html",
-        root_label=NAS_ROOT.name,
+        root_label=NAS_ROOT.name or str(NAS_ROOT).rstrip("\\/").split("\\")[-1],
         app_version=APP_VERSION,
         ffmpeg_available=FFMPEG_AVAILABLE,
     )
@@ -1011,9 +1030,14 @@ def api_import_zips():
     zips = []
     if DOWNLOADS_DIR.is_dir():
         for path in DOWNLOADS_DIR.iterdir():
-            if path.suffix.lower() != ".zip" or not path.is_file():
+            if path.suffix.lower() != ".zip":
                 continue
-            info = path.stat()
+            try:
+                if not path.is_file():
+                    continue
+                info = path.stat()
+            except OSError:
+                continue  # un file illeggibile non deve nascondere gli altri
             zips.append({
                 "file": path.name,
                 "size": info.st_size,

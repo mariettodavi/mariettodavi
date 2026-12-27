@@ -85,7 +85,8 @@ async function pollPrecacheStatus() {
     const status = await fetchJSON("/api/precache/status");
     if (status.running && status.total > 0) {
       precacheStatusEl.classList.remove("hidden");
-      precacheStatusEl.textContent = `Creo le miniature mancanti: ${status.done} di ${status.total}`;
+      precacheStatusEl.textContent = `Creo le miniature mancanti: ${status.done} di ${status.total}` +
+        (status.paused ? " (in pausa mentre sfogli)" : "");
     } else {
       precacheStatusEl.classList.add("hidden");
     }
@@ -344,6 +345,8 @@ async function openFolder(path) {
   mainEl.scrollTop = 0;
   gridEl.innerHTML = "";
   cardsEl.innerHTML = "";
+  thumbQueue.length = 0;
+  thumbObserver.disconnect();
   emptyMsgEl.classList.add("hidden");
   const loading = loadFolder(path);
   revealInTree(path);
@@ -401,6 +404,40 @@ function thumbUrl(path) {
   return `/api/thumb?path=${encodeURIComponent(path)}`;
 }
 
+// Il browser fa solo 6 richieste insieme: se le occupano le miniature lente
+// (NAS), elenchi e finestre restano in coda. Se ne caricano al massimo 4.
+const thumbQueue = [];
+let thumbsLoading = 0;
+
+function loadNextThumbs() {
+  while (thumbsLoading < 4 && thumbQueue.length) {
+    const img = thumbQueue.shift();
+    if (!img.isConnected) continue; // si e' gia' cambiata cartella
+    thumbsLoading++;
+    const done = () => {
+      thumbsLoading--;
+      loadNextThumbs();
+    };
+    img.addEventListener("load", done, { once: true });
+    img.addEventListener("error", done, { once: true });
+    img.src = img.dataset.src;
+  }
+}
+
+const thumbObserver = new IntersectionObserver((entries) => {
+  entries.forEach((entry) => {
+    if (!entry.isIntersecting) return;
+    thumbObserver.unobserve(entry.target);
+    thumbQueue.push(entry.target);
+  });
+  loadNextThumbs();
+}, { rootMargin: "300px" });
+
+function lazyThumb(img, path) {
+  img.dataset.src = thumbUrl(path);
+  thumbObserver.observe(img);
+}
+
 function renderCards(folders) {
   cardsEl.innerHTML = "";
   folders.forEach((folder) => {
@@ -412,9 +449,8 @@ function renderCards(folders) {
     const cover = element("div", "card-cover");
     if (folder.cover) {
       const img = element("img");
-      img.loading = "lazy";
       img.alt = "";
-      img.src = thumbUrl(folder.cover);
+      lazyThumb(img, folder.cover);
       img.addEventListener("error", () => { cover.innerHTML = ICON_FOLDER; });
       cover.appendChild(img);
     } else {
@@ -440,10 +476,9 @@ function renderGrid(photos) {
     const cell = element("button", "thumb");
     cell.title = photo.name;
     const img = element("img");
-    img.loading = "lazy";
     img.decoding = "async";
-    img.src = thumbUrl(photo.path);
     img.alt = photo.name;
+    lazyThumb(img, photo.path);
     cell.appendChild(img);
     if (photo.isVideo) {
       const playBadge = element("span", "play-badge");
@@ -746,7 +781,21 @@ async function openImportModal() {
   updateImportButton();
   importModalEl.classList.remove("hidden");
 
-  const [zips, roots] = await Promise.all([fetchJSON("/api/import/zips"), fetchTree("")]);
+  zipListEl.appendChild(element("div", "zip-empty", "Cerco gli zip in Download..."));
+  fillZipList();
+  fillImportTree();
+}
+
+async function fillZipList() {
+  let zips;
+  try {
+    zips = await fetchJSON("/api/import/zips");
+  } catch (err) {
+    zipListEl.innerHTML = "";
+    showImportError(`Non riesco a leggere la cartella Download: ${err.message}`);
+    return;
+  }
+  zipListEl.innerHTML = "";
   if (!zips.length) {
     zipListEl.appendChild(element("div", "zip-empty",
       "Non ci sono file .zip in Download. Scarica prima l'album da Immich o da Google Foto."));
@@ -760,6 +809,17 @@ async function openImportModal() {
     item.addEventListener("click", () => selectZip(zip, item));
     zipListEl.appendChild(item);
   });
+}
+
+async function fillImportTree() {
+  let roots;
+  try {
+    roots = await fetchTree("");
+  } catch (err) {
+    showImportError(`Non riesco a leggere le cartelle: ${err.message}`);
+    return;
+  }
+  importTreeEl.innerHTML = "";
   const options = {
     rootEl: importTreeEl,
     onSelect: (folder) => {
