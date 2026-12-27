@@ -401,7 +401,7 @@ function renderMeta(parts, photos, folders, info) {
 }
 
 function thumbUrl(path) {
-  return `/api/thumb?path=${encodeURIComponent(path)}`;
+  return `/api/thumb?r=2&path=${encodeURIComponent(path)}`;
 }
 
 // Il browser fa solo 6 richieste insieme: se le occupano le miniature lente
@@ -479,6 +479,8 @@ function renderGrid(photos) {
     img.decoding = "async";
     img.alt = photo.name;
     lazyThumb(img, photo.path);
+    // Senza anteprima si mostra il nome, non l'icona dell'immagine rotta.
+    img.addEventListener("error", () => img.replaceWith(element("span", "thumb-name", photo.name)));
     cell.appendChild(img);
     if (photo.isVideo) {
       const playBadge = element("span", "play-badge");

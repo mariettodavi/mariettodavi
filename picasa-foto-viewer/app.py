@@ -49,7 +49,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.4"
+APP_VERSION = "3.5"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -67,18 +67,34 @@ INVALID_FOLDER_CHARS = r'\/:*?"<>|'
 SUBPROCESS_FLAGS = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 
 
-def check_ffmpeg_available():
-    """Vero se 'ffmpeg' e' installato e nel PATH: serve solo per generare
-    le anteprime dei video (un fotogramma), non per riprodurli - la
-    riproduzione nel browser non ha bisogno di ffmpeg."""
-    try:
-        subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5, **SUBPROCESS_FLAGS)
-        return True
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+def find_ffmpeg():
+    """Percorso di ffmpeg (serve solo per le anteprime dei video), o None.
+
+    Oltre al PATH si guarda dove lo mette winget: subito dopo
+    l'installazione il PATH puo' non essere ancora aggiornato.
+    """
+    candidates = [shutil.which("ffmpeg")]
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        winget = Path(local) / "Microsoft" / "WinGet"
+        candidates.append(str(winget / "Links" / "ffmpeg.exe"))
+        candidates += [str(p) for p in winget.glob("Packages/Gyan.FFmpeg*/**/ffmpeg.exe")]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            # La prima volta l'antivirus puo' trattenerlo a lungo.
+            subprocess.run(
+                [candidate, "-version"], capture_output=True, timeout=30, **SUBPROCESS_FLAGS
+            ).check_returncode()
+            return candidate
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
 
 
-FFMPEG_AVAILABLE = check_ffmpeg_available()
+FFMPEG = find_ffmpeg()
+FFMPEG_AVAILABLE = FFMPEG is not None
 
 
 def app_dir():
@@ -579,7 +595,7 @@ def generate_video_thumbnail(abs_source, thumb_path):
         try:
             result = subprocess.run(
                 [
-                    "ffmpeg", "-y", *seek_args, "-i", str(abs_source),
+                    FFMPEG, "-y", *seek_args, "-i", str(abs_source),
                     "-frames:v", "1", "-update", "1", "-vf", scale,
                     str(thumb_path),
                 ],
@@ -728,7 +744,9 @@ def add_cache_headers(response):
     # valide finche' non cambia il percorso o la data di modifica del
     # file, quindi navigare avanti e indietro tra le stesse cartelle non
     # le ridownloada ogni volta dal server locale.
-    if request.path.startswith("/api/thumb") or request.path.startswith("/api/full"):
+    # Gli errori non si tengono mai: un'anteprima fallita (es. ffmpeg non
+    # ancora installato) restava vuota nel browser per un giorno intero.
+    if request.path.startswith(("/api/thumb", "/api/full")) and response.status_code < 400:
         response.headers["Cache-Control"] = "private, max-age=86400"
     else:
         response.headers["Cache-Control"] = "no-store"

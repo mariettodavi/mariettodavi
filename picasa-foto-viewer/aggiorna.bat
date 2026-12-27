@@ -88,6 +88,14 @@ if errorlevel 1 (
     goto fine
 )
 set "PYW=%PYEXE:python.exe=pythonw.exe%"
+
+REM ffmpeg serve per le anteprime dei video. Se non si installa, il resto
+REM funziona lo stesso.
+where ffmpeg >nul 2>&1
+if errorlevel 1 if not exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe" (
+    echo Installo ffmpeg per le anteprime dei video, ci vuole qualche minuto...
+    winget install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements
+)
 del /q "%TARGET_DIR%dist\PicasaFotoViewer*.exe" >nul 2>&1
 
 echo [5/5] Creo le icone sul Desktop e apro il programma...

@@ -233,15 +233,8 @@ fa il browser da solo). Se `ffmpeg` non è installato, i video restano
 comunque visibili e apribili, semplicemente senza anteprima nella
 griglia (la sidebar te lo segnala con un avviso).
 
-Per installare ffmpeg su Windows, il modo più semplice è aprire
-PowerShell e scrivere:
-
-```
-winget install ffmpeg
-```
-
-poi riavviare il programma (chiudilo dall'icona nella barra e riaprilo)
-perché lo rilevi.
+Il file di installazione (e l'icona "Aggiorna") installa ffmpeg da solo con
+`winget` se manca. Gli avvii successivi creano le anteprime che mancavano.
 
 ## Limiti attuali
 
