@@ -675,6 +675,12 @@ moveConfirmBtn.addEventListener("click", async () => {
   }
 });
 
+document.getElementById("collapse-btn").addEventListener("click", () => {
+  expandedPaths.clear();
+  treeEl.querySelectorAll(".tree-children").forEach((el) => el.classList.add("hidden"));
+  treeEl.querySelectorAll(".toggle.expanded").forEach((el) => el.classList.remove("expanded"));
+  treeEl.scrollTop = 0;
+});
 document.getElementById("theme-btn").addEventListener("click", () => {
   const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = theme;

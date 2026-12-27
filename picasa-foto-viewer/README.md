@@ -143,8 +143,9 @@ di prima.
 A sinistra l'albero delle cartelle; la data scritta in fondo al nome (es.
 "03-04-2026" o "Giugno 2026") compare su una seconda riga, senza cambiare il
 nome sul NAS. A destra il titolo della cartella, le schede delle
-sottocartelle con la foto di copertina e le miniature. Il pulsante tondo in
-alto cambia fra tema chiaro e scuro.
+sottocartelle con la foto di copertina e le miniature. In alto, il pulsante
+con le due frecce chiude tutte le sottocartelle; quello tondo cambia fra tema
+chiaro e scuro.
 
 ## Rinominare, spostare, nascondere ed eliminare le cartelle
 
