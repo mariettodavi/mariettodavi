@@ -1,9 +1,11 @@
-"""Controlla perche' non compaiono le anteprime dei video.
+"""Controlla perche' non compaiono le anteprime di foto e video.
 
 Legge soltanto: non modifica foto, indice o cache. Scrive un'immagine di
-prova nella cartella temporanea.
+prova nella cartella temporanea. Ogni riga esce subito, cosi' se un passo
+si blocca si vede quale.
 """
 
+import functools
 import json
 import os
 import shutil
@@ -12,30 +14,56 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
+
+print = functools.partial(print, flush=True)
 
 NAS_ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else r"\\FS6706T-EC49\Picasa - Foto")
 PROGRAM = Path.home() / "PicasaFotoViewer"
 DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PicasaFotoViewer"
+SERVER = "http://127.0.0.1:8765"
+
+
+def step(label, action):
+    """Esegue un controllo e ne stampa esito e durata."""
+    print(f"- {label}...")
+    start = time.time()
+    try:
+        result = action()
+    except urllib.error.HTTPError as exc:
+        result = f"ERRORE {exc.code}"
+    except Exception as exc:
+        result = f"ERRORE {type(exc).__name__}: {exc}"
+    print(f"  {result}  ({time.time() - start:.1f} s)")
 
 
 def installed_version():
-    try:
-        for line in (PROGRAM / "app.py").read_text(encoding="utf-8").splitlines():
-            if line.startswith("APP_VERSION"):
-                return line.split('"')[1]
-    except OSError as exc:
-        return f"non leggibile ({exc})"
+    for line in (PROGRAM / "app.py").read_text(encoding="utf-8").splitlines():
+        if line.startswith("APP_VERSION"):
+            return line.split('"')[1]
     return "?"
 
 
-def running_version():
-    try:
-        with urllib.request.urlopen("http://127.0.0.1:8765/api/ping", timeout=5) as resp:
-            return json.load(resp)["version"]
-    except Exception as exc:
-        return f"non risponde ({exc})"
+def ask(path, timeout=15):
+    with urllib.request.urlopen(SERVER + path, timeout=timeout) as resp:
+        return resp.read()
+
+
+def find_in_index(name, suffix):
+    """La foto con quel nome, altrimenti una qualsiasi senza anteprima."""
+    conn = sqlite3.connect(DATA / "index.db", timeout=10)
+    row = conn.execute("SELECT path FROM photos WHERE name = ? LIMIT 1", (name,)).fetchone()
+    if not row:
+        rows = conn.execute(
+            "SELECT path FROM photos WHERE lower(name) LIKE ? ORDER BY rowid DESC LIMIT 2000",
+            ("%" + suffix,),
+        )
+        row = next((r for r in rows if not (DATA / "thumb_cache" / (r[0] + ".thumb.jpg")).is_file()), None)
+    conn.close()
+    return row[0] if row else None
 
 
 def find_ffmpeg():
@@ -48,68 +76,55 @@ def find_ffmpeg():
     return [f for f in found if f and Path(f).exists()]
 
 
-def pick_video():
-    conn = sqlite3.connect(DATA / "index.db")
-    row = None
-    for where in ("path LIKE '%Novegro%' AND lower(path) LIKE '%.mp4'", "lower(path) LIKE '%.mp4'"):
-        row = row or conn.execute(f"SELECT path FROM photos WHERE {where} LIMIT 1").fetchone()
-    conn.close()
-    return row[0] if row else None
-
-
-def main():
-    print("Versione installata:", installed_version())
-    print("Versione in esecuzione:", running_version())
-
-    candidates = find_ffmpeg()
-    if not candidates:
-        print("ffmpeg: NON TROVATO")
-        return
-    ffmpeg = candidates[0]
-    print("ffmpeg:", ffmpeg)
-    try:
-        out = subprocess.run([ffmpeg, "-version"], capture_output=True, timeout=60)
-        print("ffmpeg parte:", out.returncode, out.stdout.decode(errors="replace").split("\n")[0])
-    except (OSError, subprocess.SubprocessError) as exc:
-        print("ffmpeg NON PARTE:", exc)
-        return
-
-    rel = pick_video()
-    if not rel:
-        print("Nessun video .mp4 nell'indice.")
-        return
-    source = NAS_ROOT / rel
-    print("Video di prova:", source)
-    if not source.is_file():
-        print("Il video NON si trova sul NAS.")
-        return
-    print(f"Dimensione: {source.stat().st_size / 1048576:.0f} MB")
-    cached = DATA / "thumb_cache" / (rel + ".thumb.jpg")
-    print("Anteprima gia' salvata:", "si" if cached.is_file() else "no")
-
+def test_video(ffmpeg, source):
     target = Path(tempfile.gettempdir()) / "diagnosi.jpg"
     # Come fa il programma: prima dal secondo 1, poi dall'inizio (video brevi).
     for seek in (["-ss", "1"], []):
         target.unlink(missing_ok=True)
-        start = time.time()
-        try:
-            run = subprocess.run(
-                [ffmpeg, "-nostdin", "-y", *seek, "-i", str(source), "-frames:v", "1",
-                 "-update", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
-                 str(target)],
-                capture_output=True,
-                timeout=180,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            print("Prova fallita:", exc)
-            return
-        ok = run.returncode == 0 and target.is_file()
-        print(f"Prova {'dal secondo 1' if seek else 'dall inizio'}: esito {run.returncode},",
-              f"{time.time() - start:.1f} secondi,", "immagine creata" if ok else "NESSUNA immagine")
-        if ok:
-            return
+        run = subprocess.run(
+            [ffmpeg, "-nostdin", "-y", *seek, "-i", str(source), "-frames:v", "1",
+             "-update", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
+             str(target)],
+            capture_output=True,
+            timeout=180,
+        )
+        if run.returncode == 0 and target.is_file():
+            return "immagine creata"
     lines = run.stderr.decode(errors="replace").strip().splitlines()
-    print("\n".join(lines[-12:]))
+    return "NESSUNA immagine\n" + "\n".join(lines[-8:])
+
+
+def main():
+    step("Versione installata", installed_version)
+    step("Programma in esecuzione", lambda: json.loads(ask("/api/ping"))["version"])
+    step("Creazione miniature", lambda: ask("/api/precache/status").decode().strip())
+    step("Lettura NAS", lambda: json.loads(ask("/api/index/status"))["running"])
+    step("Spazio libero sul PC", lambda: f"{shutil.disk_usage(DATA).free / 1e9:.1f} GB")
+    step("Elenco cartella principale del NAS", lambda: f"{len(os.listdir(NAS_ROOT))} elementi")
+
+    photo = find_in_index("IMG-20260610-WA0023.jpg", ".jpg")
+    if photo:
+        print("Foto di prova:", photo)
+        step("Lettura della foto dal NAS", lambda: f"{len((NAS_ROOT / photo).read_bytes()) // 1024} KB")
+        step(
+            "Anteprima chiesta al programma",
+            lambda: f"ricevuta, {len(ask('/api/thumb?path=' + urllib.parse.quote(photo), 90))} byte",
+        )
+
+    ffmpeg = find_ffmpeg()
+    print("ffmpeg:", ffmpeg[0] if ffmpeg else "NON TROVATO")
+    video = find_in_index("VID-20260613-WA0008.mp4", ".mp4")
+    if ffmpeg and video:
+        print("Video di prova:", video)
+        step("Anteprima del video con ffmpeg", lambda: test_video(ffmpeg[0], NAS_ROOT / video))
+
+    print("- Ultime miniature create:")
+    try:
+        lines = (DATA / "perf.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        print("\n".join(lines[-4:]))
+    except OSError:
+        print("  nessuna")
+    print("FINE CONTROLLO")
 
 
 if __name__ == "__main__":
