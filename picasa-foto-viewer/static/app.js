@@ -358,6 +358,7 @@ async function loadFolder(path) {
   const parts = path ? path.split("/") : [];
   renderBreadcrumb(parts);
   titleEl.textContent = parts.length ? splitName(parts[parts.length - 1]).title : "Tutte le cartelle";
+  metaEl.textContent = "Carico l'elenco...";  // non i numeri della cartella di prima
 
   const hidden = state.showHidden ? "&showHidden=1" : "";
   const [photos, folders, siblings] = await Promise.all([
@@ -499,11 +500,28 @@ function openLightbox(index) {
   lightboxEl.classList.remove("hidden");
 }
 
+// Il browser fa al massimo 6 richieste insieme. Un originale che continua a
+// scaricarsi dal NAS dopo che non serve piu' ne occupa una, e dopo poche foto
+// anche l'elenco di una cartella restava in coda. Si annulla sempre.
+let fullLoader = null;
+
+function stopMedia() {
+  if (fullLoader) {
+    fullLoader.onload = null;
+    fullLoader.src = "";
+    fullLoader = null;
+  }
+  lbImg.removeAttribute("src");
+  lbVideo.pause();
+  if (lbVideo.hasAttribute("src")) {
+    lbVideo.removeAttribute("src");
+    lbVideo.load();
+  }
+}
+
 function closeLightbox() {
   lightboxEl.classList.add("hidden");
-  lbImg.src = "";
-  lbVideo.pause();
-  lbVideo.src = "";
+  stopMedia();
 }
 
 function moveLightbox(delta) {
@@ -520,9 +538,9 @@ function showLightboxImage() {
   const photo = state.photos[state.lightboxIndex];
   if (!photo) return;
   const url = fullUrl(photo.path);
+  stopMedia();
   if (photo.isVideo) {
     lbImg.classList.add("hidden");
-    lbImg.src = "";
     lbVideo.classList.remove("hidden");
     lbVideo.src = url;
     lbVideo.play().catch(() => {
@@ -531,35 +549,24 @@ function showLightboxImage() {
     });
   } else {
     lbVideo.classList.add("hidden");
-    lbVideo.pause();
-    lbVideo.src = "";
     lbImg.classList.remove("hidden");
     // La miniatura c'e' gia': si vede subito, mentre l'originale arriva
     // dal NAS.
-    lbImg.removeAttribute("src");
     let fullShown = false;
     const current = () =>
-      state.photos[state.lightboxIndex] === photo && !lightboxEl.classList.contains("hidden");
+      state.photos[state.lightboxIndex]?.path === photo.path && !lightboxEl.classList.contains("hidden");
     fetch(thumbUrl(photo.path)).then((resp) => {
       if (resp.status === 200 && !fullShown && current()) lbImg.src = thumbUrl(photo.path);
     });
-    const full = new Image();
+    const full = (fullLoader = new Image());
     full.onload = () => {
       if (!current()) return;
       fullShown = true;
       lbImg.src = url;
-      preloadNeighbours();
     };
     full.src = url;
   }
   lbCaption.textContent = `${photo.name} (${state.lightboxIndex + 1}/${state.photos.length})`;
-}
-
-function preloadNeighbours() {
-  [1, -1].forEach((delta) => {
-    const next = state.photos[(state.lightboxIndex + delta + state.photos.length) % state.photos.length];
-    if (next && !next.isVideo) new Image().src = fullUrl(next.path);
-  });
 }
 
 // ---- rinomina / sposta cartelle ----
