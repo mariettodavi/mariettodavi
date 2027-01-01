@@ -247,6 +247,12 @@ Il file di installazione (e l'icona "Aggiorna") installa ffmpeg da solo con
 - Caricando uno zip, le cartelle che dentro lo zip avvolgono tutte le foto
   vengono tolte.
 
+## Ricerca
+
+La casella **Cerca una cartella** in alto a sinistra cerca nei nomi delle
+cartelle (più parole: "battesimo riccardo", "emma 2026", "dicembre"), senza
+badare a maiuscole e accenti. Non cerca nei nomi delle singole foto.
+
 ## Limiti attuali
 
 - Le foto in formato HEIC (tipico export iPhone) potrebbero non generare

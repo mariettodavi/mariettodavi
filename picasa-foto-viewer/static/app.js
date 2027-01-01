@@ -357,6 +357,65 @@ async function revealInTree(path) {
   }
 }
 
+// ---- ricerca cartelle ----
+
+const searchInput = document.getElementById("search-input");
+const searchResultsEl = document.getElementById("search-results");
+let searchSeq = 0;
+let searchTimer = null;
+
+async function runSearch() {
+  const query = searchInput.value.trim();
+  const seq = ++searchSeq;
+  searchResultsEl.classList.toggle("hidden", !query);
+  treeEl.classList.toggle("hidden", !!query);
+  if (!query) {
+    // Si torna all'albero, sulla cartella che si stava guardando.
+    treeNodes.get(state.currentPath)?.row.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const hidden = state.showHidden ? "&showHidden=1" : "";
+  let found;
+  try {
+    found = await fetchJSON(`/api/search?q=${encodeURIComponent(query)}${hidden}`);
+  } catch (err) {
+    if (seq === searchSeq) searchResultsEl.textContent = `Ricerca non riuscita: ${err.message}`;
+    return;
+  }
+  if (seq !== searchSeq) return; // nel frattempo si e' scritto altro
+  searchResultsEl.innerHTML = "";
+  if (!found.length) searchResultsEl.appendChild(element("div", "search-empty", "Nessuna cartella trovata."));
+  found.forEach((folder) => {
+    const { title, date } = splitName(folder.name);
+    const row = element("div", "tree-row");
+    if (folder.path === state.currentPath) row.classList.add("selected");
+    const label = element("span", "folder-label");
+    label.title = folder.path;
+    label.appendChild(element("span", "folder-name", title));
+    const where = [date, folder.parent.split("/").join(" \u203a ")].filter(Boolean).join(" \u00b7 ");
+    if (where) label.appendChild(element("span", "folder-date", where));
+    row.appendChild(label);
+    if (folder.inImmich) row.appendChild(immichBadge());
+    if (folder.photoCount > 0) row.appendChild(element("span", "photo-count", folder.photoCount));
+    row.addEventListener("click", () => {
+      searchResultsEl.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+      row.classList.add("selected");
+      openFolder(folder.path);
+    });
+    searchResultsEl.appendChild(row);
+  });
+}
+
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, searchInput.value ? 200 : 0);
+});
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  searchInput.value = "";
+  runSearch();
+});
+
 // ---- contenuto di una cartella ----
 
 async function openFolder(path) {

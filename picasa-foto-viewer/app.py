@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import webbrowser
@@ -49,7 +50,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.8"
+APP_VERSION = "3.9"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -426,6 +427,54 @@ def db_list_subfolders(rel, show_hidden=False):
             "photoCount": row["photo_count"],
         })
     return result
+
+
+MONTHS = ("gennaio febbraio marzo aprile maggio giugno luglio agosto "
+          "settembre ottobre novembre dicembre").split()
+
+
+def search_text(text):
+    """Minuscolo e senza accenti, per confrontare cio' che si scrive."""
+    text = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def db_search_folders(query, show_hidden=False, limit=100):
+    """Cartelle il cui percorso contiene tutte le parole cercate, almeno una
+    nel nome stesso (altrimenti "nipoti" elencherebbe tutto cio' che c'e'
+    dentro Nipoti). Legge solo l'indice locale."""
+    words = search_text(query).split()
+    if not words:
+        return []
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT path, parent, name, "
+        "(SELECT COUNT(*) FROM photos p WHERE p.folder = folders.path) AS photo_count "
+        "FROM folders"
+    ).fetchall()
+    hidden = [r["path"] for r in conn.execute("SELECT path FROM hidden_folders")]
+    immich_names = [r["name_lower"] for r in conn.execute("SELECT name_lower FROM immich_albums")]
+    conn.close()
+    found = []
+    for row in rows:
+        path = row["path"]
+        if not show_hidden and any(path == h or path.startswith(h + "/") for h in hidden):
+            continue
+        # La data si vede come "8 dicembre 2026": si deve poter cercare cosi'.
+        date = re.search(r"\d{1,2}[-._ ](\d{1,2})[-._ ](?:19|20)\d\d", row["name"])
+        month = MONTHS[int(date[1]) - 1] if date and 1 <= int(date[1]) <= 12 else ""
+        name = search_text(f"{row['name']} {month}")
+        everything = f"{search_text(row['parent'])} {name}"
+        if all(w in everything for w in words) and any(w in name for w in words):
+            found.append({
+                "name": row["name"],
+                "path": path,
+                "parent": row["parent"],
+                "photoCount": row["photo_count"],
+                "inImmich": folder_matches_immich_album(row["name"], immich_names),
+            })
+    found.sort(key=lambda f: (f["name"].casefold(), f["path"].casefold()))
+    return found[:limit]
 
 
 def add_covers(folders, show_hidden):
@@ -850,6 +899,12 @@ def api_tree():
     if request.args.get("covers") == "1":
         add_covers(folders, show_hidden)
     return jsonify(folders)
+
+
+@app.route("/api/search")
+def api_search():
+    show_hidden = request.args.get("showHidden") == "1"
+    return jsonify(db_search_folders(request.args.get("q", ""), show_hidden))
 
 
 @app.route("/api/photos")
