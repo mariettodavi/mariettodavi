@@ -50,7 +50,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.9"
+APP_VERSION = "3.10"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -1150,9 +1150,19 @@ def api_folder_delete():
 # ---------------------------------------------------------------------------
 
 DOWNLOADS_DIR = Path.home() / "Downloads"
-# Immich aggiunge data e ora al nome dello zip che fa scaricare, es.
-# "Saggio Emma 20-12-2026-20261227_195207.zip": non va nel nome proposto.
-IMMICH_ZIP_SUFFIX = re.compile(r"-\d{8}_\d{6}(\+\d+)?$")
+# Code aggiunte al nome dello zip scaricato, da non mettere nel nome cartella:
+ZIP_NAME_SUFFIXES = [
+    re.compile(r" \(\d+\)$"),  # il browser, se il file c'era gia': "nome (1)"
+    re.compile(r"-\d{8}_\d{6}(\+\d+)?$"),  # Immich: "-20261227_195207"
+    re.compile(r"(-\d{8}T\d{6}Z)?-\d{1,2}-\d{3}$"),  # Google: "-1-001"
+    re.compile(r"-\d{8}T\d{6}Z(-\d{3})?$"),  # Google: "-20261227T195207Z-001"
+]
+
+
+def suggested_folder_name(stem):
+    for suffix in ZIP_NAME_SUFFIXES:
+        stem = suffix.sub("", stem)
+    return stem.strip()
 IMPORT_STATUS = {"running": False, "done": 0, "total": 0, "error": None, "warning": None, "path": None}
 IMPORT_LOCK = threading.Lock()
 
@@ -1225,7 +1235,7 @@ def api_import_zips():
                 "file": path.name,
                 "size": info.st_size,
                 "modified": info.st_mtime,
-                "suggestedName": IMMICH_ZIP_SUFFIX.sub("", path.stem),
+                "suggestedName": suggested_folder_name(path.stem),
             })
     zips.sort(key=lambda z: z["modified"], reverse=True)
     return jsonify(zips)
