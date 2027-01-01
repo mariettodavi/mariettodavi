@@ -455,7 +455,7 @@ async function loadFolder(path) {
   state.photos = photos;
   renderMeta(parts, photos, folders, siblings.find((f) => f.path === path));
   renderCards(folders);
-  renderGrid(photos);
+  renderGrid();
   emptyMsgEl.classList.toggle("hidden", photos.length > 0 || folders.length > 0);
 }
 
@@ -500,7 +500,11 @@ async function loadThumb(img) {
   }
   if (!img.isConnected) return;
   if (status === 200) img.src = img.dataset.src;
-  else if (status === 202 || status === 0) setTimeout(() => loadThumb(img), 1500);
+  else if (status === 202 || status === 0) {
+    // Si ripassa solo se il riquadro e' ancora sullo schermo: altrimenti,
+    // scorrendo una cartella grande, si accumulavano centinaia di richieste.
+    setTimeout(() => img.isConnected && thumbObserver.observe(img), 1500);
+  }
   else img.dispatchEvent(new Event("error"));
 }
 
@@ -549,37 +553,67 @@ function renderCards(folders) {
   });
 }
 
-function renderGrid(photos) {
+// Le foto si disegnano a gruppi man mano che si scorre: disegnarne decine di
+// migliaia tutte insieme bloccava la pagina. Nella griglia ci sono sempre le
+// prime N di state.photos.
+const GRID_BATCH = 120;
+const gridMoreEl = document.getElementById("grid-more");
+
+const gridMoreObserver = new IntersectionObserver((entries) => {
+  if (!entries.some((entry) => entry.isIntersecting)) return;
+  if (gridEl.children.length >= state.photos.length) return;
+  appendThumbs(GRID_BATCH);
+  // Se il fondo e' ancora in vista, l'osservatore va risvegliato.
+  gridMoreObserver.unobserve(gridMoreEl);
+  gridMoreObserver.observe(gridMoreEl);
+}, { root: mainEl, rootMargin: "1200px" });
+
+function renderGrid() {
+  // Ricaricando la stessa cartella si ridisegnano quante ce n'erano, per non
+  // perdere il punto in cui si era arrivati (cambiando cartella e' vuota).
+  const count = Math.max(GRID_BATCH, gridEl.children.length);
   gridEl.innerHTML = "";
-  photos.forEach((photo) => {
-    const cell = element("button", "thumb");
-    cell.title = photo.name;
-    cell.dataset.path = photo.path;
-    const img = element("img");
-    img.decoding = "async";
-    img.alt = photo.name;
-    lazyThumb(img, photo.path);
-    // Senza anteprima si mostra il nome, non l'icona dell'immagine rotta.
-    img.addEventListener("error", () => img.replaceWith(element("span", "thumb-name", photo.name)));
-    cell.appendChild(img);
-    if (photo.isVideo) {
-      const playBadge = element("span", "play-badge");
-      playBadge.innerHTML = ICON_PLAY;
-      cell.appendChild(playBadge);
-    }
-    const trash = element("span", "thumb-delete");
-    trash.title = "Elimina questa foto";
-    trash.innerHTML = ICON_TRASH;
-    trash.addEventListener("click", (e) => {
-      e.stopPropagation(); // non deve aprire la foto
-      deletePhoto(photo);
-    });
-    cell.appendChild(trash);
-    // La posizione si cerca al momento: dopo un'eliminazione cambia.
-    cell.addEventListener("click", () =>
-      openLightbox(state.photos.findIndex((p) => p.path === photo.path)));
-    gridEl.appendChild(cell);
+  appendThumbs(count);
+  gridMoreObserver.unobserve(gridMoreEl);
+  gridMoreObserver.observe(gridMoreEl);
+}
+
+function appendThumbs(count) {
+  const from = gridEl.children.length;
+  const group = document.createDocumentFragment();
+  const added = state.photos.slice(from, from + count);
+  added.forEach((photo) => group.appendChild(makeThumb(photo)));
+  gridEl.appendChild(group);
+}
+
+function makeThumb(photo) {
+  const cell = element("button", "thumb");
+  cell.title = photo.name;
+  cell.dataset.path = photo.path;
+  const img = element("img");
+  img.decoding = "async";
+  img.alt = photo.name;
+  lazyThumb(img, photo.path);
+  // Senza anteprima si mostra il nome, non l'icona dell'immagine rotta.
+  img.addEventListener("error", () => img.replaceWith(element("span", "thumb-name", photo.name)));
+  cell.appendChild(img);
+  if (photo.isVideo) {
+    const playBadge = element("span", "play-badge");
+    playBadge.innerHTML = ICON_PLAY;
+    cell.appendChild(playBadge);
+  }
+  const trash = element("span", "thumb-delete");
+  trash.title = "Elimina questa foto";
+  trash.innerHTML = ICON_TRASH;
+  trash.addEventListener("click", (e) => {
+    e.stopPropagation(); // non deve aprire la foto
+    deletePhoto(photo);
   });
+  cell.appendChild(trash);
+  // La posizione si cerca al momento: dopo un'eliminazione cambia.
+  cell.addEventListener("click", () =>
+    openLightbox(state.photos.findIndex((p) => p.path === photo.path)));
+  return cell;
 }
 
 async function reloadAll() {
