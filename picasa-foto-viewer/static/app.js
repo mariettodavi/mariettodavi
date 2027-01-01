@@ -143,6 +143,12 @@ setInterval(pollIndexStatus, 2000);
 refreshBtn.addEventListener("click", async () => {
   try {
     await postJSON("/api/reindex", {});
+    // Gli album arrivano in pochi secondi, la lettura del NAS puo' durare molto
+    // di piu': la spunta di Immich non deve aspettarla.
+    setTimeout(() => {
+      loadImmichStatus();
+      reloadAll();
+    }, 4000);
     await pollIndexStatus();
   } catch (err) {
     alert(`Aggiornamento non riuscito: ${err.message}`);

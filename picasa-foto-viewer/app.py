@@ -11,6 +11,7 @@ cache su disco locale (thumb_cache/), mai sul NAS.
 """
 
 import concurrent.futures
+import functools
 import json
 import os
 import re
@@ -50,7 +51,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.10"
+APP_VERSION = "3.11"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -387,6 +388,15 @@ def refresh_then_precache():
         precache_thumbnails_worker(mtimes)
 
 
+@functools.lru_cache(maxsize=20000)
+def album_key(name):
+    """Nome da confrontare: le date con / . - _ sono uguali (una cartella
+    non puo' contenere "/"), e un punto in piu' o un doppio spazio non contano."""
+    key = re.sub(r"(?<=\d)[/.\-_](?=\d)", "-", name.lower())
+    key = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", key)
+    return " ".join(key.split())
+
+
 def folder_matches_immich_album(folder_name, immich_names_lower):
     """True se il nome della cartella corrisponde a un album Immich.
 
@@ -395,9 +405,9 @@ def folder_matches_immich_album(folder_name, immich_names_lower):
     "Alessandra Teatro 2005 X" sul NAS), quindi basta che la cartella
     inizi con il nome dell'album.
     """
-    name_lower = folder_name.strip().lower()
-    for album in immich_names_lower:
-        if name_lower == album or name_lower.startswith(album + " "):
+    folder = album_key(folder_name)
+    for album in map(album_key, immich_names_lower):
+        if album and (folder == album or folder.startswith(album + " ")):
             return True
     return False
 
