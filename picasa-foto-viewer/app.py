@@ -49,7 +49,7 @@ APP_ID = "picasa-foto-viewer"
 # Aumenta questo numero ad ogni modifica: si vede in cima alla barra
 # laterale dell'app, cosi' e' facile controllare se una build .exe e'
 # davvero quella aggiornata invece di doverlo indovinare.
-APP_VERSION = "3.7"
+APP_VERSION = "3.8"
 HOST = "127.0.0.1"
 PORT = 8765
 
@@ -306,6 +306,9 @@ DB_WRITE_LOCK = threading.Lock()
 TREE_CHANGES = 0
 
 
+TRASH_NAME = "_Cestino"  # foto eliminate, sul NAS: il programma non la mostra
+
+
 def scan_nas():
     """Legge l'albero del NAS in memoria, senza toccare l'indice.
 
@@ -326,6 +329,8 @@ def scan_nas():
             continue
         for entry in entries:
             child = f"{rel}/{entry.name}" if rel else entry.name
+            if child == TRASH_NAME:
+                continue
             try:
                 if entry.is_dir():
                     folders.append((child, rel, entry.name))
@@ -508,6 +513,13 @@ def db_rename_subtree(old_rel, new_rel):
             conn.execute(
                 "UPDATE hidden_folders SET path=? WHERE path=?", (new_path, row["path"])
             )
+    conn.close()
+
+
+def db_delete_photo(rel):
+    conn = get_db()
+    with conn:
+        conn.execute("DELETE FROM photos WHERE path = ?", (rel,))
     conn.close()
 
 
@@ -1003,6 +1015,44 @@ def api_folder_unhide():
     return jsonify({"ok": True})
 
 
+@app.route("/api/photo/delete", methods=["POST"])
+def api_photo_delete():
+    """Toglie una foto dalla sua cartella spostandola nel cestino sul NAS
+    (le cartelle di rete non hanno il cestino di Windows)."""
+    data = request.get_json(silent=True) or {}
+    rel = normalize_rel(data.get("path"))
+    if not rel or ":" in rel:
+        return error_response("Percorso non valido", 400)
+    source = safe_rel_path(rel)
+    if source.suffix.lower() not in MEDIA_EXTENSIONS or not source.is_file():
+        return error_response("Foto non trovata", 404)
+
+    target = NAS_ROOT / TRASH_NAME / rel
+    number = 2
+    while target.exists():  # mai sovrascrivere una foto gia' nel cestino
+        target = target.with_name(f"{source.stem} ({number}){source.suffix}")
+        number += 1
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Su Windows un file ancora in lettura non si sposta: si riprova.
+        for attempt in range(10):
+            try:
+                os.rename(source, target)
+                break
+            except PermissionError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.4)
+    except OSError as exc:
+        return error_response(f"Impossibile eliminare la foto: {exc}", 500)
+    try:
+        (CACHE_ROOT / (rel + ".thumb.jpg")).unlink(missing_ok=True)
+    except OSError:
+        pass
+    record_tree_change(db_delete_photo, rel)
+    return jsonify({"ok": True})
+
+
 @app.route("/api/folder/delete", methods=["POST"])
 def api_folder_delete():
     """Elimina una cartella e tutto il suo contenuto DAVVERO dal NAS.
@@ -1126,11 +1176,31 @@ def api_import_zips():
     return jsonify(zips)
 
 
+def flatten_zip_paths(members):
+    """Toglie le cartelle che nello zip "avvolgono" tutte le foto, cosi'
+    finiscono direttamente nella cartella scelta. Le eventuali sottocartelle
+    diverse fra loro restano."""
+    media = [m for m in members if Path(m.filename).suffix.lower() in MEDIA_EXTENSIONS]
+    folders = [m.filename.split("/")[:-1] for m in (media or members)]
+    common = os.path.commonprefix(folders)  # confronta cartella per cartella
+    if not common:
+        return
+    prefix = "/".join(common) + "/"
+    for member in members:
+        if member.filename.startswith(prefix):
+            member.filename = member.filename[len(prefix):]
+        else:  # file di contorno (es. .json) fuori dalle cartelle delle foto
+            member.filename = member.filename.split("/")[-1]
+
+
 def import_zip_worker(zip_path, target, rel):
     created = False
     try:
         with zipfile.ZipFile(zip_path) as zf:
-            members = [m for m in zf.infolist() if not m.is_dir()]
+            members = [
+                m for m in zf.infolist() if not m.is_dir() and not m.filename.startswith("__MACOSX/")
+            ]
+            flatten_zip_paths(members)
             IMPORT_STATUS["total"] = len(members)
             target.mkdir()
             created = True

@@ -12,6 +12,8 @@ const ICON_FOLDER =
   '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg>';
 const ICON_IMMICH_BADGE =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="16 9 10.5 15 8 12.5" /></svg>';
+const ICON_TRASH =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5" /></svg>';
 const ICON_PLAY =
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="11" fill="rgba(0,0,0,0.45)" /><path d="M10 8.5v7l6-3.5-6-3.5Z" fill="white" /></svg>';
 
@@ -41,6 +43,22 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeLightbox();
   if (e.key === "ArrowLeft") moveLightbox(-1);
   if (e.key === "ArrowRight") moveLightbox(1);
+  if (e.key === "Delete") deletePhoto(state.photos[state.lightboxIndex]);
+});
+const lbDelete = document.getElementById("lb-delete");
+lbDelete.innerHTML = ICON_TRASH;
+lbDelete.addEventListener("click", () => deletePhoto(state.photos[state.lightboxIndex]));
+
+const copyNameBtn = document.getElementById("copy-name-btn");
+copyNameBtn.addEventListener("click", async () => {
+  const name = state.currentPath.split("/").pop();
+  try {
+    await navigator.clipboard.writeText(name);
+    copyNameBtn.textContent = "Copiato \u2713";
+    setTimeout(() => (copyNameBtn.textContent = "Copia nome"), 2000);
+  } catch (err) {
+    prompt("Copia il nome con Ctrl+C:", name);
+  }
 });
 
 const showHiddenCheckbox = document.getElementById("show-hidden-checkbox");
@@ -359,6 +377,7 @@ async function loadFolder(path) {
   renderBreadcrumb(parts);
   titleEl.textContent = parts.length ? splitName(parts[parts.length - 1]).title : "Tutte le cartelle";
   metaEl.textContent = "Carico l'elenco...";  // non i numeri della cartella di prima
+  copyNameBtn.classList.toggle("hidden", !path);
 
   const hidden = state.showHidden ? "&showHidden=1" : "";
   const [photos, folders, siblings] = await Promise.all([
@@ -392,7 +411,7 @@ function renderMeta(parts, photos, folders, info) {
   const date = parts.length ? splitName(parts[parts.length - 1]).date : "";
   if (date) metaEl.appendChild(element("span", "", date));
   if (folders.length) metaEl.appendChild(element("span", "", plural(folders.length, "cartella", "cartelle")));
-  if (photos.length) metaEl.appendChild(element("span", "", plural(photos.length, "foto", "foto")));
+  if (photos.length) metaEl.appendChild(element("span", "meta-photos", plural(photos.length, "foto", "foto")));
   if (info && info.inImmich) {
     const immich = element("span", "in-immich");
     immich.append(immichBadge(), "Su Immich");
@@ -467,9 +486,10 @@ function renderCards(folders) {
 
 function renderGrid(photos) {
   gridEl.innerHTML = "";
-  photos.forEach((photo, index) => {
+  photos.forEach((photo) => {
     const cell = element("button", "thumb");
     cell.title = photo.name;
+    cell.dataset.path = photo.path;
     const img = element("img");
     img.decoding = "async";
     img.alt = photo.name;
@@ -482,7 +502,17 @@ function renderGrid(photos) {
       playBadge.innerHTML = ICON_PLAY;
       cell.appendChild(playBadge);
     }
-    cell.addEventListener("click", () => openLightbox(index));
+    const trash = element("span", "thumb-delete");
+    trash.title = "Elimina questa foto";
+    trash.innerHTML = ICON_TRASH;
+    trash.addEventListener("click", (e) => {
+      e.stopPropagation(); // non deve aprire la foto
+      deletePhoto(photo);
+    });
+    cell.appendChild(trash);
+    // La posizione si cerca al momento: dopo un'eliminazione cambia.
+    cell.addEventListener("click", () =>
+      openLightbox(state.photos.findIndex((p) => p.path === photo.path)));
     gridEl.appendChild(cell);
   });
 }
@@ -490,6 +520,42 @@ function renderGrid(photos) {
 async function reloadAll() {
   await loadTreeRoot();
   await loadFolder(state.currentPath);
+}
+
+// ---- elimina una foto ----
+
+let deleting = false;
+
+async function deletePhoto(photo) {
+  if (!photo || deleting) return;
+  if (!confirm(`Eliminare "${photo.name}"?\n\nViene tolta dalla cartella e spostata nel _Cestino sul NAS.`)) return;
+  deleting = true;
+  const open = !lightboxEl.classList.contains("hidden");
+  if (open) stopMedia(); // il file non deve essere in lettura mentre si sposta
+  try {
+    await postJSON("/api/photo/delete", { path: photo.path });
+  } catch (err) {
+    alert(err.message);
+    if (open) showLightboxImage();
+    return;
+  } finally {
+    deleting = false;
+  }
+  state.photos = state.photos.filter((p) => p.path !== photo.path);
+  [...gridEl.children].find((cell) => cell.dataset.path === photo.path)?.remove();
+  updatePhotoCount();
+  if (!open) return;
+  if (!state.photos.length) return closeLightbox();
+  state.lightboxIndex = Math.min(state.lightboxIndex, state.photos.length - 1);
+  showLightboxImage();
+}
+
+function updatePhotoCount() {
+  const n = state.photos.length;
+  const meta = metaEl.querySelector(".meta-photos");
+  if (meta) meta.textContent = plural(n, "foto", "foto");
+  const inTree = treeNodes.get(state.currentPath)?.row.querySelector(".photo-count");
+  if (inTree) inTree.textContent = n;
 }
 
 // ---- lightbox ----

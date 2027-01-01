@@ -236,6 +236,17 @@ griglia (la sidebar te lo segnala con un avviso).
 Il file di installazione (e l'icona "Aggiorna") installa ffmpeg da solo con
 `winget` se manca. Gli avvii successivi creano le anteprime che mancavano.
 
+## Foto singole e nomi
+
+- **Eliminare una foto**: icona del cestino sul riquadro o sulla foto aperta
+  (o tasto Canc). La foto viene spostata in `_Cestino`, nella cartella
+  principale del NAS: per recuperarla la si riporta indietro da Esplora file,
+  per liberare spazio si cancella `_Cestino`. Su Immich non cambia nulla.
+- **Copia nome**: copia il nome completo della cartella, da incollare come
+  nome dell'album su Immich.
+- Caricando uno zip, le cartelle che dentro lo zip avvolgono tutte le foto
+  vengono tolte.
+
 ## Limiti attuali
 
 - Le foto in formato HEIC (tipico export iPhone) potrebbero non generare
